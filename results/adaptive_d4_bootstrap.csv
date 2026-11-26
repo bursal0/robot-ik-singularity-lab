@@ -1,0 +1,17 @@
+group,max_step,metric,comparison,median_paired_diff,CI_low,CI_high,adaptive_better,equal,adaptive_worse
+Normal,0.2,Toplam hareket (rad),Adaptive SV - DLS 0.5,0.07485749008442971,0.03897009888356606,0.1404044724564258,4,0,26
+Normal,0.2,Toplam hareket (rad),Adaptive LM - DLS 0.5,-0.013317417515154528,-0.12182471877562706,0.009364319735478355,18,0,12
+Normal,0.2,İterasyon sayısı,Adaptive SV - DLS 0.5,-4.0,-5.0,-4.0,30,0,0
+Normal,0.2,İterasyon sayısı,Adaptive LM - DLS 0.5,-5.0,-6.0,-4.5,30,0,0
+Normal,unlimited,Toplam hareket (rad),Adaptive SV - DLS 0.5,2.949429329931557,1.2285770157128397,3.9439309688039494,1,0,29
+Normal,unlimited,Toplam hareket (rad),Adaptive LM - DLS 0.5,-0.1851323086450148,-0.4594560132249754,-0.04688519298814686,23,0,7
+Normal,unlimited,İterasyon sayısı,Adaptive SV - DLS 0.5,-4.5,-6.0,-4.0,28,1,1
+Normal,unlimited,İterasyon sayısı,Adaptive LM - DLS 0.5,-4.0,-5.0,-4.0,29,1,0
+Near singular,0.2,Toplam hareket (rad),Adaptive SV - DLS 0.5,0.33018087282321174,0.07339626441021352,0.5086353938220358,2,0,28
+Near singular,0.2,Toplam hareket (rad),Adaptive LM - DLS 0.5,-0.6162398992657984,-0.9410732085502178,-0.019914013923410523,20,0,10
+Near singular,0.2,İterasyon sayısı,Adaptive SV - DLS 0.5,-3.0,-3.0,-2.0,29,0,1
+Near singular,0.2,İterasyon sayısı,Adaptive LM - DLS 0.5,-6.0,-9.5,-3.0,29,1,0
+Near singular,unlimited,Toplam hareket (rad),Adaptive SV - DLS 0.5,12.28418038610209,6.650109367783875,17.19148103513676,0,0,30
+Near singular,unlimited,Toplam hareket (rad),Adaptive LM - DLS 0.5,-0.6032569937786951,-1.5078950520088525,-0.011895034335389632,21,0,9
+Near singular,unlimited,İterasyon sayısı,Adaptive SV - DLS 0.5,-5.0,-5.5,-3.0,25,3,2
+Near singular,unlimited,İterasyon sayısı,Adaptive LM - DLS 0.5,-3.5,-4.5,-2.5,25,1,4

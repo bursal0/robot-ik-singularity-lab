@@ -1,0 +1,558 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Robot IK Lab — Tekillik Yakınında Nümerik Kararlılık</title>
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+
+<header class="topbar">
+  <div class="brand">
+    <div class="brand-mark" aria-hidden="true">
+      <svg viewBox="0 0 32 32"><circle cx="6" cy="25" r="3"/><circle cx="14" cy="13" r="2.6"/><circle cx="24" cy="17" r="2.2"/><path d="M6 25 L14 13 L24 17 L28 9" /></svg>
+    </div>
+    <div>
+      <div class="brand-title">Robot IK Lab</div>
+      <div class="brand-sub">Tekillik yakınında Pseudoinverse ve DLS</div>
+    </div>
+  </div>
+  <nav class="tabs" role="tablist">
+    <button class="tab active" data-tab="lab" role="tab">Laboratuvar</button>
+    <button class="tab" data-tab="game" role="tab">Mars Görevi</button>
+    <button class="tab" data-tab="race" role="tab">Rover Yarışı</button>
+    <button class="tab" data-tab="guide" role="tab">Nasıl Çalışır?</button>
+  </nav>
+  <div class="course">Robot IK Singularity Lab</div>
+</header>
+
+<!-- =====================================================================
+     LABORATUVAR
+     ===================================================================== -->
+<main id="tab-lab" class="tabpane active">
+  <div class="lab">
+
+    <!-- Üst şerit: senaryolar ve yardım -->
+    <div class="lab-top">
+      <div class="scen-bar" id="scenBar">
+        <span class="lbl">Senaryo</span>
+        <div class="scen-pills" id="scenarioList"></div>
+      </div>
+      <div class="top-actions">
+        <div class="legend-wrap">
+          <button class="btn small ghost" id="btnLegend" aria-expanded="false">Ne görüyorum?</button>
+          <div class="legend-pop panel" id="legendPop" hidden>
+            <h4>Çizimdeki işaretler</h4>
+            <ul class="legend-list">
+              <li><svg viewBox="0 0 40 16"><path d="M4 12 L18 6 L34 9" stroke="#27c4a8" stroke-width="5" fill="none" stroke-linecap="round"/><circle cx="4" cy="12" r="3" fill="#0d1320" stroke="#e7edf6" stroke-width="1.5"/><circle cx="18" cy="6" r="3" fill="#0d1320" stroke="#e7edf6" stroke-width="1.5"/></svg><span><b>Kol</b>: üç eklem, uzunluklar 1.0 / 0.8 / 0.6</span></li>
+              <li><svg viewBox="0 0 40 16"><path d="M4 12 L18 6 L34 9" stroke="#27c4a8" stroke-width="2" stroke-dasharray="4 3" fill="none" opacity=".7"/></svg><span><b>Hayalet kol</b>: kırpılmamış ham adım uygulansaydı kol nereye giderdi</span></li>
+              <li><svg viewBox="0 0 40 16"><ellipse cx="20" cy="8" rx="16" ry="4" fill="rgba(127,168,255,.18)" stroke="#7fa8ff"/></svg><span><b>Hareket elipsi</b>: yarı eksenler σ₁ ve σ₂. İncecikse kol tekilliğe yakın</span></li>
+              <li><svg viewBox="0 0 40 16"><circle cx="20" cy="8" r="5" stroke="#ffd166" stroke-width="2" fill="none"/><path d="M10 8h5M25 8h5M20 0v4M20 12v4" stroke="#ffd166" stroke-width="2"/></svg><span><b>Hedef p*</b>: kolun ucunu götürmek istediğimiz nokta</span></li>
+              <li><svg viewBox="0 0 40 16"><path d="M4 10 L34 6" stroke="#ffd166" stroke-dasharray="3 3" stroke-width="1.5"/></svg><span><b>Hata vektörü e</b>: uçtan hedefe kalan fark</span></li>
+              <li><svg viewBox="0 0 40 16"><path d="M4 12 Q20 0 36 10" stroke="#27c4a8" stroke-width="1.5" fill="none" opacity=".6"/><circle cx="4" cy="12" r="2" fill="#27c4a8"/><circle cx="20" cy="6" r="2" fill="#27c4a8"/><circle cx="36" cy="10" r="2" fill="#27c4a8"/></svg><span><b>İz</b>: her iterasyonda uç noktanın bulunduğu yerler</span></li>
+              <li><svg viewBox="0 0 40 16"><path d="M2 8a18 18 0 0 1 36 0" stroke="#9fb0cc" stroke-dasharray="4 4" fill="none"/></svg><span><b>Erişim sınırı</b>: r = 2.4, bu çemberin dışına ulaşılamaz</span></li>
+              <li><svg viewBox="0 0 40 16"><rect x="2" y="6" width="22" height="5" rx="2" fill="#27c4a8"/><rect x="24" y="6" width="12" height="5" fill="#ff4d6d"/><rect x="23" y="2" width="2" height="13" fill="#e7edf6"/></svg><span><b>Adım çubuğu</b>: ham adım ile max_step (beyaz çizgi). Kırmızı kısım kırpılan miktar</span></li>
+            </ul>
+          </div>
+        </div>
+        <button class="btn small accent" id="btnTour">Turu başlat</button>
+      </div>
+    </div>
+
+    <!-- Özet: bu deneyde ne oldu? -->
+    <section class="insight panel" id="insight">
+      <div class="insight-text">
+        <div class="insight-note" id="scenarioNote"></div>
+        <div class="insight-sum" id="insightSum"></div>
+      </div>
+      <div class="duels" id="duels"></div>
+    </section>
+
+    <div class="lab-main">
+      <!-- Sol: ayarlar -->
+      <aside class="panel controls" id="controls">
+        <details class="acc" open>
+          <summary>Hedef ve başlangıç</summary>
+          <div class="acc-body">
+            <div class="field-lbl">Hedef nokta p* <span class="tip" data-tip="Kolun ucunu götürmek istediğimiz (x*, y*) noktası. Çizim alanına tıklayarak veya sürükleyerek de değiştirebilirsin.">?</span></div>
+            <div class="xy-row">
+              <label>x* <input type="number" id="tx" step="0.05"></label>
+              <label>y* <input type="number" id="ty" step="0.05"></label>
+            </div>
+            <div class="reach-pill" id="reachPill"></div>
+            <div class="field-lbl">Başlangıç açıları θ₀ <span class="tip" data-tip="Algoritmanın başladığı eklem açıları (derece). Kolu düz yaparsan (θ₂ ≈ θ₃ ≈ 0) tekilliğe yaklaşırsın.">?</span></div>
+            <div class="slider-row"><span>θ₁</span><input type="range" id="th1" min="-180" max="180" step="0.1"><output id="th1v"></output></div>
+            <div class="slider-row"><span>θ₂</span><input type="range" id="th2" min="-180" max="180" step="0.1"><output id="th2v"></output></div>
+            <div class="slider-row"><span>θ₃</span><input type="range" id="th3" min="-180" max="180" step="0.1"><output id="th3v"></output></div>
+            <div class="btn-row">
+              <button class="btn small" id="btnStraighten" title="θ₂ = θ₃ = 0.1°: kol neredeyse düz">Kolu düzleştir</button>
+              <button class="btn small" id="btnFromCurrent" title="Ekranda görünen sağ kol pozunu yeni başlangıç yap">Son pozdan başlat</button>
+            </div>
+          </div>
+        </details>
+
+        <details class="acc" open>
+          <summary>Yöntem parametreleri</summary>
+          <div class="acc-body">
+            <div class="param">
+              <div class="param-head"><span>Sağ koldaki yöntem <span class="tip" data-tip="Sol kol her zaman pseudoinverse. Sağ kolda sabit λ'lı DLS ya da λ'yı her iterasyonda kendisi seçen iki uyarlanır yöntemden biri çalışır.">?</span></span></div>
+              <div class="seg big rm-seg" id="rMethodSeg">
+                <button data-r="dls" class="active" data-tip="Sabit λ ile DLS">DLS</button>
+                <button data-r="sv" data-tip="Uyarlanır sönümleme (Maciejewski–Klein): σ_min < ε olunca λ devreye girer">Uyarlanır</button>
+                <button data-r="lm" data-tip="Levenberg–Marquardt (Sugihara 2011): λ² = ½‖e‖² + b">LM</button>
+              </div>
+              <p class="rm-note" id="rMethodNote"></p>
+            </div>
+            <div class="param" data-for="dls">
+              <div class="param-head"><span>Sönümleme λ <span class="tip" data-tip="DLS sönümleme katsayısı. Büyük λ: daha küçük ve güvenli adımlar ama daha yavaş yakınsama. Küçük λ: pseudoinverse'e benzer davranış.">?</span></span><output id="lamv"></output></div>
+              <input type="range" id="lam" min="-4" max="0" step="0.01">
+              <div class="param-scale"><span>0.0001 · pinv'e yakın</span><span>1 · çok temkinli</span></div>
+            </div>
+            <div class="param" data-for="sv" hidden>
+              <div class="param-head"><span>Eşik ε <span class="tip" data-tip="σ_min bu eşiğin altına inince sönümleme başlar. Üstündeyken λ = 0, yani saf pseudoinverse.">?</span></span><output id="epsv"></output></div>
+              <input type="range" id="eps" min="-2" max="0" step="0.01">
+            </div>
+            <div class="param" data-for="sv" hidden>
+              <div class="param-head"><span>En büyük sönümleme λ<sub>max</sub> <span class="tip" data-tip="σ_min = 0 iken kullanılan λ. Formül: λ² = λ_max²·(1 − (σ_min/ε)²)">?</span></span><output id="lamMaxv"></output></div>
+              <input type="range" id="lamMax" min="-2" max="0" step="0.01">
+            </div>
+            <div class="param" data-for="lm" hidden>
+              <div class="param-head"><span>Taban sönümleme b <span class="tip" data-tip="λ² = ½‖e‖² + b. Hata sıfıra yaklaşınca λ² → b kalır; b > 0 sistemi her zaman çözülebilir tutar.">?</span></span><output id="bLMv"></output></div>
+              <input type="range" id="bLM" min="-6" max="-1" step="0.1">
+            </div>
+            <div class="param">
+              <div class="param-head"><span>Adım sınırı max_step <span class="tip" data-tip="Bir iterasyonda üç eklemin toplam hareketinin (vektör normu) üst sınırı, radyan. Ham adım bunu aşarsa yönü korunarak kısaltılır.">?</span></span><output id="maxStepv"></output></div>
+              <input type="range" id="maxStep" min="0" max="7" step="1">
+            </div>
+            <div class="param">
+              <div class="param-head"><span>Tolerans tol <span class="tip" data-tip="Durdurma toleransı: ‖e‖ bu değerin altına inince 'yakınsadı' denir.">?</span></span><output id="tolv"></output></div>
+              <input type="range" id="tol" min="-6" max="-2" step="1">
+            </div>
+            <div class="param">
+              <div class="param-head"><span>En fazla iterasyon <span class="tip" data-tip="İzin verilen en fazla iterasyon sayısı (max_iter). Ulaşılırsa yöntem başarısız sayılır.">?</span></span><output id="maxIterv"></output></div>
+              <input type="range" id="maxIter" min="10" max="400" step="10">
+            </div>
+          </div>
+        </details>
+
+        <details class="acc">
+          <summary>Görünüm katmanları</summary>
+          <div class="acc-body">
+            <label class="check"><input type="checkbox" id="vEllipse" checked> Hareket elipsi</label>
+            <label class="check"><input type="checkbox" id="vGhost" checked> Ham adım hayaleti</label>
+            <label class="check"><input type="checkbox" id="vTrail" checked> Uç nokta izi</label>
+            <label class="check"><input type="checkbox" id="vErr" checked> Hata vektörü e</label>
+            <label class="check"><input type="checkbox" id="vMeter" checked> Adım çubuğu</label>
+            <label class="check"><input type="checkbox" id="vAngles"> Açı etiketleri</label>
+          </div>
+        </details>
+      </aside>
+
+      <!-- Orta: iki kol -->
+      <section class="stage">
+        <div class="arm-pair">
+          <div class="arm-card pinv">
+            <div class="arm-head">
+              <div class="arm-title"><span class="dot"></span><b>Pseudoinverse</b><span class="formula">Δθ = J⁺e</span></div>
+              <span class="badge" id="badge-pinv"></span>
+            </div>
+            <div class="arm-chips" id="chips-pinv"></div>
+            <canvas id="cv-pinv" class="arm-canvas"></canvas>
+            <div class="arm-foot" id="foot-pinv"></div>
+          </div>
+          <div class="arm-card dls">
+            <div class="arm-head">
+              <div class="arm-title"><span class="dot"></span><b id="dlsHeadName">DLS</b><span class="formula" id="dlsHeadLam">Δθ = Jᵀ(JJᵀ+λ²I)⁻¹e</span></div>
+              <span class="badge" id="badge-dls"></span>
+            </div>
+            <div class="arm-chips" id="chips-dls"></div>
+            <canvas id="cv-dls" class="arm-canvas"></canvas>
+            <div class="arm-foot" id="foot-dls"></div>
+          </div>
+        </div>
+
+        <div class="playbar panel">
+          <button class="icon-btn" id="pbReset" title="Başa sar (Home)">⏮</button>
+          <button class="icon-btn" id="pbPrev" title="Bir iterasyon geri (←)">◀︎</button>
+          <button class="icon-btn play" id="pbPlay" title="Oynat / durdur (Boşluk)">▶︎</button>
+          <button class="icon-btn" id="pbNext" title="Bir iterasyon ileri (→)">▶︎|</button>
+          <div class="scrub-wrap">
+            <input type="range" id="pbScrub" min="0" max="10" step="0.001">
+            <div class="scrub-hint">Sürükle veya ← → tuşlarıyla adım adım ilerle · Boşluk: oynat</div>
+          </div>
+          <div class="kread"><span class="muted">iterasyon</span> <b id="kNow">0</b><span class="muted"> / </span><span id="kMax">0</span></div>
+          <select id="pbSpeed" title="Oynatma hızı">
+            <option value="1">1 it/s</option><option value="2">2 it/s</option><option value="4" selected>4 it/s</option>
+            <option value="8">8 it/s</option><option value="20">20 it/s</option><option value="60">60 it/s</option>
+          </select>
+        </div>
+      </section>
+
+      <!-- Sağ: Matematik Mikroskobu -->
+      <aside class="panel micro" id="micro">
+        <div class="micro-head">
+          <div>
+            <h3>Matematik Mikroskobu</h3>
+            <p class="micro-intro">Seçili iterasyonda yapılan hesap</p>
+          </div>
+          <div class="seg" id="microSeg">
+            <button data-m="pinv" class="active">Pinv</button>
+            <button data-m="dls" id="microSegR">DLS</button>
+          </div>
+        </div>
+        <div id="microBody"></div>
+      </aside>
+    </div>
+
+    <!-- Alt: sekmeli analiz -->
+    <section class="panel analysis" id="analysis">
+      <div class="an-head">
+        <h3>Analiz</h3>
+        <div class="an-tabs" id="anTabs">
+          <button data-an="err" class="active">Yakınsama</button>
+          <button data-an="step">Ham adım</button>
+          <button data-an="sig">Tekillik σ<sub>min</sub></button>
+          <button data-an="lam">λ seçimi</button>
+          <button data-an="table">Karşılaştırma tablosu</button>
+          <button data-an="mc">Toplu deney (Monte Carlo)</button>
+          <button data-an="all">Tüm grafikler</button>
+        </div>
+        <div class="an-export">
+          <button class="btn small ghost" id="btnPng" data-tip="Seçili grafiği rapora koymak için PNG olarak indirir (beyaz zeminli).">PNG indir</button>
+          <button class="btn small ghost" id="btnCsv" data-tip="İki yöntemin iterasyon iterasyon verisini (hata, ham/uygulanan adım, σ, θ) CSV olarak indirir. Toplu deney sekmesinde deney sonuçlarını indirir.">CSV indir</button>
+        </div>
+      </div>
+      <div class="an-body" id="anBody" data-mode="err">
+        <div class="an-charts">
+          <div class="an-chart" data-an="err"><div class="chart-title">Konum hatası ‖e<sub>k</sub>‖ <span class="muted">log ölçek</span></div><canvas id="ch-err"></canvas></div>
+          <div class="an-chart" data-an="step"><div class="chart-title">Ham adım ‖Δθ<sub>ham</sub>‖ <span class="muted">rad, log</span></div><canvas id="ch-step"></canvas></div>
+          <div class="an-chart" data-an="sig"><div class="chart-title">En küçük tekil değer σ<sub>min</sub>(J<sub>k</sub>) <span class="muted">log</span></div><canvas id="ch-sig"></canvas></div>
+          <div class="an-chart" data-an="lam"><div class="chart-title">Bu konumda λ seçimi <span class="muted">tek adım analizi</span></div><canvas id="ch-lam"></canvas></div>
+          <div class="an-table" data-an="table" id="anTable"></div>
+          <div class="an-mc" data-an="mc">
+            <div class="mc-controls">
+              <div class="mc-field"><span>Başlangıç grubu</span><div class="seg" id="mcGroup"><button data-v="normal" class="active">Normal</button><button data-v="near">Yakın tekil</button><button data-v="mixed">Karışık</button></div></div>
+              <div class="mc-field"><span>Problem sayısı N</span><div class="seg" id="mcN"><button data-v="30" class="active">30</button><button data-v="60">60</button><button data-v="100">100</button><button data-v="300">300</button></div></div>
+              <div class="mc-field"><span>Tohum (seed)</span><input type="number" id="mcSeed" value="2026" min="1" step="1"></div>
+              <button class="btn primary" id="mcRun">Deneyi çalıştır</button>
+            </div>
+            <div id="mcOut" class="mc-out"><p class="muted">Ayarları seç ve deneyi çalıştır. İki yöntem, laboratuvardaki mevcut λ, max_step, tol ve max_iter değerleriyle aynı N problemi çözer.</p></div>
+          </div>
+        </div>
+        <aside class="an-side">
+          <div class="an-how"><h4>Nasıl okunur?</h4><p id="anHow"></p></div>
+          <div class="an-now"><h4>Şu an ne görüyoruz?</h4><p id="anNow"></p></div>
+        </aside>
+      </div>
+    </section>
+  </div>
+</main>
+
+<!-- =====================================================================
+     MARS GÖREVİ (OYUN)
+     ===================================================================== -->
+<main id="tab-game" class="tabpane">
+  <div class="game-wrap">
+    <div class="game-hud panel">
+      <div class="hud-item"><span class="muted">Puan</span><b id="gScore">0</b></div>
+      <div class="hud-item"><span class="muted">Rekor</span><b id="gBest">0</b></div>
+      <div class="hud-item"><span class="muted">Seri</span><b id="gCombo">×1</b></div>
+      <div class="hud-item battery"><span class="muted">Batarya</span>
+        <div class="batt"><div class="batt-fill" id="gBattFill"></div></div><b id="gBatt">100%</b>
+      </div>
+      <div class="hud-item"><span class="muted">Örnekler</span><b id="gSamples">0 / 0</b></div>
+      <div class="hud-item"><span class="muted">Görev</span><b id="gSeed">#0</b></div>
+      <div class="hud-item" id="gStatus"></div>
+      <div class="hud-spacer"></div>
+      <div class="seg mode-seg" id="gMode" title="Zorluk: yeni görev bu modda başlar">
+        <button data-mode="normal" class="active">Normal</button>
+        <button data-mode="hard">Zor</button>
+      </div>
+      <button class="btn small ghost" id="gHelp">Nasıl oynanır?</button>
+      <button class="btn small ghost" id="gNew">Yeni görev</button>
+    </div>
+
+    <div class="game-stage">
+      <canvas id="gameCanvas"></canvas>
+      <div class="game-toast" id="gToast"></div>
+      <div class="drive-btns">
+        <button class="icon-btn" id="gLeft" title="Sola sür (A / ←)">◀︎</button>
+        <button class="icon-btn" id="gRight" title="Sağa sür (D / →)">▶︎</button>
+      </div>
+      <div class="result-card panel" id="gResult" hidden></div>
+    </div>
+
+    <div class="game-console">
+      <div class="panel console-box">
+        <h4>1 · Örnek seç</h4>
+        <div id="gTargetInfo" class="target-info">Bir taşa tıkla. Rover'ı ◀ ▶ (veya A / D) ile sürebilirsin.</div>
+      </div>
+      <div class="panel console-box">
+        <h4>2 · Kontrol yöntemi</h4>
+        <div class="seg big" id="gMethod">
+          <button data-m="pinv">Pseudoinverse</button>
+          <button data-m="dls" class="active">DLS</button>
+          <button data-m="sv" data-tip="Uyarlanır sönümleme: σ_min < 0.1 olunca λ kendiliğinden devreye girer">Uyarlanır</button>
+          <button data-m="lm" data-tip="Levenberg–Marquardt: λ² = ½‖e‖² + 0.001, hata küçüldükçe hızlanır">LM</button>
+        </div>
+        <div class="chip-row" id="gLamRow"><span class="muted">λ</span></div>
+        <div class="chip-row" id="gStepRow"><span class="muted">max_step</span></div>
+      </div>
+      <div class="panel console-box">
+        <h4>3 · Uygula</h4>
+        <button class="btn primary big" id="gGo" disabled>Kolu uzat</button>
+        <button class="btn small" id="gStow" title="Kolu katlanmış güvenli poza getirir (enerji harcar)">Kolu katla</button>
+        <label class="check small"><input type="checkbox" id="gHints" checked> Danışman ipuçları</label>
+      </div>
+      <div class="panel console-box rover-box">
+        <h4>Rover donanımı</h4>
+        <button class="btn small tool" id="gTwin" data-tip="Dijital ikiz: seçtiğin yöntem ve parametrelerle kolu önce sanal olarak çalıştırır. Kolun izleyeceği yolu kesikli hayaletlerle, tahmini iterasyonu, enerjiyi ve şok riskini gösterir. Gerçek hareket yapılmaz. Kısayol: T">🧪 Dijital ikiz <span class="cost">−3% batarya</span></button>
+        <button class="btn small tool" id="gExtend" data-tip="Son kol parçasını 0.6'dan 1.1'e uzatır: erişim 2.4 → 2.9. Zirvedeki 'tuzak' kristale bile uzanabilirsin, ama kol daha sık düz (tekil) pozlara girer.">🦾 Uzatma modülü <span class="cost">150 puan</span></button>
+        <button class="btn small tool danger" id="gRepair" hidden data-tip="Kilitlenen 3. eklemi onarır; kol yeniden 3 serbestlik derecesine kavuşur.">🔧 Eklemi tamir et <span class="cost">−12% batarya</span></button>
+      </div>
+      <div class="panel console-box advisor" id="gAdvisor">
+        <h4>Danışman</h4>
+        <div id="gAdvisorBody" class="muted">Bir örnek seçtiğinde burada kolun durumu ve riskler görünür.</div>
+      </div>
+    </div>
+
+    <div class="panel records">
+      <h4>Rekorlar</h4>
+      <div id="gRecords"></div>
+    </div>
+  </div>
+
+  <div class="modal" id="gHelpModal" hidden>
+    <div class="modal-card panel">
+      <h2>Mars Görevi — Nasıl oynanır?</h2>
+      <ol class="help-list">
+        <li><b>Görev:</b> Rover'ın robot koluyla Mars yüzeyindeki örnekleri topla. Kol, laboratuvardaki <b>aynı 3 eklemli kol</b> (L = 1.0 / 0.8 / 0.6) ve <b>aynı nümerik çözücüler</b>dir.</li>
+        <li><b>Seç:</b> Bir taşa tıkla. Gerekirse rover'ı ◀ ▶ ile sür (batarya harcar). Kesikli çember kolun erişim sınırıdır.</li>
+        <li><b>Karar ver:</b> Pseudoinverse mi, DLS mi? λ ve max_step kaç olsun? Sonra <b>Kolu uzat</b>.</li>
+        <li><b>Puan:</b> Örnek değeri − iterasyon sayısı − 4 × toplam eklem hareketi (rad) − motor şoku cezası.
+          Ham komut <b>10 rad</b>'ı aşarsa <b>motor şoku</b> olur: −30 puan, kırılgan <b>buz kristalleri</b> ise kırılır.</li>
+        <li><b>Akıllı seçim bonusu:</b> Her denemeden sonra oyun 40 farklı yöntem/parametre birleşimini aynı problemde gerçekten çözer.
+          Seçimin en iyiler arasındaysa <b>+40 × seri</b> bonus alırsın.</li>
+        <li><b>Batarya:</b> Sürüş, eklem hareketi ve hesaplama batarya tüketir. Batarya biterse görev biter; kalan batarya bonus puandır.</li>
+        <li><b>Mantıksal açıklama:</b> Her denemeden sonra <b>Mantıksal açıkla</b> düğmesi, en iyi seçeneğin neden en iyi olduğunu formüller ve gerçek ölçümlerle uzun uzun anlatır.</li>
+        <li><b>Rover donanımı:</b> 🧪 Dijital ikiz, seçtiğin ayarlarla kolu önce sanal olarak çalıştırıp sonucu tahmin eder. 🦾 Uzatma modülü kolu uzatır (erişim 2.9). 🔧 Tamir kilitlenen eklemi açar.</li>
+        <li><b>Zor mod:</b> Batarya %75'ten başlar. <b>Meteorit parçaları</b> (300 puan) 10⁻⁶ hassasiyet ister. Üçüncü örnekten sonra <b>3. eklem kilitlenir</b>: kol 2 eklemli gibi davranır ve yeni tekillikler ortaya çıkar.</li>
+        <li><b>İpucu:</b> Kol düz kaldıysa bir sonraki hedefte pseudoinverse tehlikelidir. Bazı taşlar hiç erişilemez; oraya uzanmak boşa enerji demektir.</li>
+      </ol>
+      <div class="legend-row">
+        <span><i class="sw basalt"></i> Bazalt · 100</span>
+        <span><i class="sw hematite"></i> Hematit küresi · 150</span>
+        <span><i class="sw crystal"></i> Buz kristali · 250 (kırılgan)</span>
+        <span><i class="sw meteorite"></i> Meteorit · 300 (zor mod, hassas)</span>
+      </div>
+      <button class="btn primary" id="gHelpClose">Anladım, başlayalım</button>
+    </div>
+  </div>
+  <div class="modal" id="gExplainModal" hidden>
+    <div class="modal-card panel explain-card">
+      <button class="modal-x" id="gExplainClose" aria-label="Kapat">✕</button>
+      <div id="gExplainBody"></div>
+      <div class="explain-foot"><button class="btn primary" id="gExplainClose2">Anladım, oyuna dön</button></div>
+    </div>
+  </div>
+</main>
+
+<!-- =====================================================================
+     ROVER YARIŞI
+     ===================================================================== -->
+<main id="tab-race" class="tabpane">
+  <div class="race">
+    <section id="raceSetup" class="race-setup">
+      <header class="race-hero">
+        <div class="kicker">Otonom yarış</div>
+        <h1>İki rover. Aynı harita. Kendi algoritmaları.</h1>
+        <p>Her rover için çözücüyü ve stratejiyi seç. İkisi aynı anda başlar ve tüm örnekleri kendi kendine toplar. Kazanan, <b>en düşük toplam maliyet</b> ile bitirendir: geçen süre ve harcanan enerji birlikte sayılır.</p>
+      </header>
+      <div class="race-cards">
+        <div class="race-card a" id="cfgA"></div>
+        <div class="vs">VS</div>
+        <div class="race-card b" id="cfgB"></div>
+      </div>
+      <div class="race-launch">
+        <div class="race-map">
+          <div><span class="muted">Harita</span> <b id="raceSeed">#0</b></div>
+          <div class="muted" id="raceMapInfo"></div>
+          <button class="btn small ghost" id="raceNewMap">Yeni harita</button>
+        </div>
+        <button class="btn primary big" id="raceStart">Yarışı başlat</button>
+      </div>
+      <div class="race-model">
+        <div><h2>Süre</h2><p>Her IK iterasyonu 0.06 s kontrol süresi ve ‖Δθ‖ / 2.5 s hareket süresi alır. Sürüş: Eko 1.4 m/s, Turbo 2.8 m/s.</p></div>
+        <div><h2>Enerji</h2><p>Eklemler: döndürülen her radyan 1 birim. Sürüş: metre başına Eko 0.5, Turbo 1.0 birim.</p></div>
+        <div><h2>Cezalar</h2><p>Ham komut 10 rad'ı aşarsa motor şoku: 1.5 s kalibrasyon. Kaçırılan her örnek +20 maliyet.</p></div>
+        <div><h2>Ödünleşim</h2><p>Büyük adımlar iterasyonu azaltır ama kolu fazla döndürebilir. Az sürmek kolu tekilliğe iter. Sönümleme güvenlidir ama yavaştır.</p></div>
+      </div>
+    </section>
+
+    <section id="raceRun" class="race-run" hidden>
+      <div class="race-bar">
+        <button class="btn small ghost" id="raceBack">← Ayarlar</button>
+        <div class="race-status"><b id="raceClock">t = 0 s</b><span class="muted" id="raceLead"></span></div>
+        <div class="seg-pill" id="raceSpeed"><button data-v="1">1×</button><button data-v="2">2×</button><button data-v="4">4×</button><button data-v="8">8×</button></div>
+        <button class="btn small" id="racePause">Duraklat</button>
+        <button class="btn small" id="raceSkip">Sonuca atla</button>
+      </div>
+      <div class="race-lanes">
+        <div class="lane a"><div class="lane-tag"><span>Rover A</span><span id="raceTagA"></span></div><canvas id="raceCvA"></canvas></div>
+        <div class="lane b"><div class="lane-tag"><span>Rover B</span><span id="raceTagB"></span></div><canvas id="raceCvB"></canvas></div>
+      </div>
+    </section>
+
+    <section id="raceResult" class="race-result" hidden></section>
+  </div>
+  <div class="modal" id="raceOptModal" hidden>
+    <div class="modal-card panel explain-card"><button class="modal-x" onclick="this.closest('.modal').hidden=true" aria-label="Kapat">✕</button><div id="raceOptBody"></div></div>
+  </div>
+</main>
+
+<!-- =====================================================================
+     NASIL ÇALIŞIR? (REHBER)
+     ===================================================================== -->
+<main id="tab-guide" class="tabpane">
+  <article class="guide">
+    <header class="guide-hero">
+      <h1>Bir robot kolu hedefe nasıl uzanır?</h1>
+      <p>Bu sayfa simülasyonda gördüğün her şeyi sırayla anlatır. Her bölümün sonundaki düğme ilgili durumu laboratuvarda açar.</p>
+    </header>
+
+    <section class="g-card">
+      <div class="g-num">1</div>
+      <div>
+        <h2>İleri ve ters kinematik</h2>
+        <p>Kolumuz düzlemde 3 dönel eklemden oluşur. Uzunluklar <b>L₁ = 1.0</b>, <b>L₂ = 0.8</b>, <b>L₃ = 0.6</b>; toplam erişim <b>2.4</b> birimdir.
+        Açılar bilindiğinde uç noktayı bulmak <b>ileri kinematik</b>tir:</p>
+        <div class="eq">x = L₁ cos θ₁ + L₂ cos(θ₁+θ₂) + L₃ cos(θ₁+θ₂+θ₃)<br>y = L₁ sin θ₁ + L₂ sin(θ₁+θ₂) + L₃ sin(θ₁+θ₂+θ₃)</div>
+        <p>Biz tersini istiyoruz: hedef <b>p* = (x*, y*)</b> verildiğinde açıları bulmak (<b>ters kinematik</b>). 2 denklem, 3 bilinmeyen olduğu için genelde sonsuz çözüm vardır.
+        Kapalı formül yerine <b>iteratif</b> çözeriz: her adımda açıları biraz düzeltiriz.</p>
+      </div>
+    </section>
+
+    <section class="g-card">
+      <div class="g-num">2</div>
+      <div>
+        <h2>Jacobian: küçük açı değişimi uç noktayı ne kadar oynatır?</h2>
+        <p>Jacobian, ileri kinematiğin kısmi türevlerinden oluşan 2×3 matristir: <span class="eqi">J<sub>ij</sub> = ∂p<sub>i</sub>/∂θ<sub>j</sub></span>.
+        Küçük bir açı değişimi Δθ için uç nokta yaklaşık olarak <span class="eqi">Δp ≈ J Δθ</span> kadar hareket eder (birinci dereceden Taylor).</p>
+        <p>Her iterasyonda hata vektörünü hesaplarız: <span class="eqi">e<sub>k</sub> = p* − p(θ<sub>k</sub>)</span>. Sonra <span class="eqi">J<sub>k</sub> Δθ<sub>k</sub> ≈ e<sub>k</sub></span> denklemini çözen Δθ'yı ararız ve
+        <span class="eqi">θ<sub>k+1</sub> = θ<sub>k</sub> + Δθ<sub>k</sub></span> ile güncelleriz.</p>
+        <p class="note">Simülasyondaki analitik Jacobian, merkezî sonlu fark türeviyle otomatik test edilir (fark ~10⁻¹¹).</p>
+      </div>
+    </section>
+
+    <section class="g-card">
+      <div class="g-num">3</div>
+      <div>
+        <h2>Tekil değerler ve hareket elipsi</h2>
+        <p>J'nin tekil değer ayrışımı <span class="eqi">J = σ₁u₁v₁ᵀ + σ₂u₂v₂ᵀ</span> şunu söyler: eklemleri v<sub>i</sub> yönünde 1 birim oynatırsan uç nokta u<sub>i</sub> yönünde
+        <b>σ<sub>i</sub></b> kadar gider. Laboratuvardaki <b>mavi elips</b> tam olarak budur: yarı eksenleri σ₁ ve σ₂.</p>
+        <p>Kol düzleştiğinde elips bir çizgiye döner (σ₂ → 0). Uç nokta artık kolun doğrultusunda hareket edemez. Buna <b>tekillik</b> denir. Koşul sayısı
+        <span class="eqi">κ = σ₁/σ₂</span> sonsuza gider.</p>
+        <div class="guide-fig"><canvas id="gfig-ellipse"></canvas><div class="fig-cap">Soldan sağa: bükük kol (geniş elips) → neredeyse düz kol (incecik elips).</div></div>
+        <button class="btn" data-try="near">Tekilliği laboratuvarda gör →</button>
+      </div>
+    </section>
+
+    <section class="g-card">
+      <div class="g-num">4</div>
+      <div>
+        <h2>Yöntem 1: Pseudoinverse (Newton tipi güncelleme)</h2>
+        <p>J kare olmadığı için tersi yoktur; minimum normlu çözümü <b>Moore–Penrose yalancı tersi</b> verir:</p>
+        <div class="eq">Δθ = J⁺ e = Σ<sub>i</sub> (u<sub>i</sub>ᵀe / σ<sub>i</sub>) v<sub>i</sub></div>
+        <p>Formüle dikkat: hatanın her yöndeki bileşeni <b>1/σ<sub>i</sub></b> ile çarpılır. σ₂ = 0.0016 ise kazanç <b>≈ 613</b> olur.
+        Küçücük bir hata bile <b>dev bir eklem adımına</b> dönüşür. Bizim deneyimizde tekilliğe yakın konumda 0.07'lik hata için ham adım <b>30.5 rad</b> çıktı.</p>
+        <p class="note">Tam tekillikte (σ₂ = 0) pseudoinverse o yönü tamamen atar (kazanç 0). Asıl tehlike, σ₂'nin <b>küçük ama sıfır olmayan</b> olduğu durumdur.</p>
+      </div>
+    </section>
+
+    <section class="g-card">
+      <div class="g-num">5</div>
+      <div>
+        <h2>Yöntem 2: Sönümlü En Küçük Kareler (DLS)</h2>
+        <p>DLS hem hatayı hem de adım büyüklüğünü birlikte küçültür:</p>
+        <div class="eq">min<sub>Δθ</sub> ‖JΔθ − e‖² + λ²‖Δθ‖² &nbsp;⟹&nbsp; Δθ = Jᵀ(JJᵀ + λ²I)⁻¹ e = Σ<sub>i</sub> σ<sub>i</sub>/(σ<sub>i</sub>² + λ²) · (u<sub>i</sub>ᵀe) v<sub>i</sub></div>
+        <p>Kazanç artık <b>σ/(σ² + λ²)</b>. σ büyükken bu ≈ 1/σ olur (pseudoinverse ile aynı). σ → 0 iken kazanç sonsuza gitmez,
+        <b>en fazla 1/(2λ)</b> olur. Bu, Tikhonov düzenlileştirmesidir.</p>
+        <div class="guide-fig"><canvas id="gfig-gain"></canvas><div class="fig-cap">Turuncu: pseudoinverse kazancı 1/σ. Yeşil tonlar: DLS kazancı farklı λ değerleri için.</div></div>
+        <p>Bedeli: λ büyüdükçe adımlar küçülür ve yakınsama yavaşlar (λ = 1 iken bazı problemler 150 iterasyonda bitmedi). Bu bir <b>kararlılık–hız ödünleşimi</b>dir.</p>
+        <button class="btn" data-try="lambda">λ etkisini laboratuvarda dene →</button>
+      </div>
+    </section>
+
+    <section class="g-card">
+      <div class="g-num">6</div>
+      <div>
+        <h2>Yöntem 3: λ'yı her iterasyonda yöntem seçerse? (uyarlanır sönümleme)</h2>
+        <p>Sabit λ bir ikilem yaratır: küçük λ tekillikte yetersiz kalır, büyük λ kol sağlıklıyken gereksiz yere yavaşlatır.
+        Çözüm, λ'yı kolun o anki durumuna göre <b>her iterasyonda yeniden seçmek</b>. Adım formülü DLS ile aynıdır; yalnızca λ<sub>k</sub> değişir.</p>
+        <div class="eq">Uyarlanır: &nbsp; λ<sub>k</sub>² = { 0, &nbsp;σ<sub>min</sub> ≥ ε &nbsp;;&nbsp; λ<sub>max</sub>² (1 − (σ<sub>min</sub>/ε)²), &nbsp;σ<sub>min</sub> &lt; ε }<br>
+        LM: &nbsp; λ<sub>k</sub>² = ½‖e<sub>k</sub>‖² + b</div>
+        <p class="fig-cap" style="margin-top:-4px">Uyarlanır: Maciejewski &amp; Klein (1988), ε = 0.1, λ<sub>max</sub> = 0.5. LM: Sugihara (2011, IEEE T-RO), b = 10⁻³.</p>
+        <p><b>Uyarlanır</b> yöntem, sağlıklı pozda λ = 0 ile saf pseudoinverse kadar hızlıdır; σ<sub>min</sub> eşiğin altına inince sönümleme yumuşakça devreye girer.
+        <b>LM</b> ise hataya bakar: hata büyükken temkinli adımlar atar, hedefe yaklaştıkça λ² → b olur; yöntem λ = √b ≈ 0.03 olan bir DLS gibi davranır ve çok küçük bir oranla doğrusal yakınsar (karesel değil).
+        λ<sub>k</sub> &gt; 0 olan her adımda ‖Δθ<sub>ham</sub>‖ ≤ ‖e<sub>k</sub>‖ / (2λ<sub>k</sub>) sınırı geçerlidir.</p>
+        <p>Colab deneylerinde (seed 2026, 60 problem): LM tekilliğe yakın grupta <b>en küçük ham adımı</b> verdi (medyan 0.63 rad; pinv 1307 rad; normal grupta λ = 1'li DLS biraz daha küçük ama iki kat yavaş) ve
+        max_step = 0.2 ile en düşük ortalama iterasyonu kullandı. Sınırsız adımda ise pinv ve küçük λ'lı DLS biraz daha az iterasyonla bitirdi; yani LM'nin bedeli birkaç iterasyon.
+        Uyarlanır yöntem iterasyonda DLS λ = 0.5'ten hızlı, ama σ<sub>min</sub> ≥ ε olduğu adımlarda pinv gibi davrandığı için toplam hareketi daha fazla.
+        Bu JS sürümü, Python fonksiyonuyla 252 referans koşuda aynı sonucu verir.</p>
+        <button class="btn" data-try="adaptive">Üç yöntemi laboratuvarda karşılaştır →</button>
+      </div>
+    </section>
+
+    <section class="g-card">
+      <div class="g-num">7</div>
+      <div>
+        <h2>Adım sınırı (max_step) ve durdurma</h2>
+        <p>Her iki yöntem de aynı güvenlik kuralını kullanır. Ham adımın normu sınırı aşarsa yönü korunarak kısaltılır:</p>
+        <div class="eq">Δθ<sub>uygulanan</sub> = Δθ<sub>ham</sub> · min(1, max_step / ‖Δθ<sub>ham</sub>‖)</div>
+        <p>Bu sınır, pseudoinverse'in dev adımlarını <b>gizler ama ortadan kaldırmaz</b>. Bu yüzden simülasyon hem ham hem uygulanan adımı gösterir (hayalet kol = ham adım).
+        Algoritma ‖e‖ &lt; tol olunca (<b>yakınsadı</b>) ya da max_iter dolunca durur.</p>
+        <button class="btn" data-try="unreach">Erişilemeyen hedefi dene →</button>
+      </div>
+    </section>
+
+    <section class="g-card">
+      <div class="g-num">8</div>
+      <div>
+        <h2>Maliyet ve doğruluk</h2>
+        <p>Bir iterasyonun maliyeti sabittir. 2×3 Jacobian ve 2×2 sistem çözümü için genel durumda m×n Jacobian'la pseudoinverse <b>O(mn·min(m,n))</b> (SVD),
+        DLS ise <b>O(m²n + m³)</b> işlem ister. Toplam maliyet = iterasyon sayısı × iterasyon maliyeti. Bu yüzden iterasyon sayısı en önemli ölçüdür.</p>
+        <p>Bu sitedeki JavaScript çözücüler, Colab'daki Python fonksiyonlarının birebir aktarımıdır. 754 çözücü koşusunda iterasyon sayısı, başarı ve hata değerleri Python ile aynı çıkmıştır (<code>tests/</code>).</p>
+      </div>
+    </section>
+
+    <section class="g-card">
+      <div class="g-num">9</div>
+      <div>
+        <h2>Mars Görevi'nde ne öğreniyoruz?</h2>
+        <p>Oyun aynı kolu ve aynı çözücüleri kullanır. Puanlama gerçek ölçümlere dayanır: iterasyon sayısı (zaman), toplam eklem hareketi (enerji) ve en büyük ham komut (motor şoku).
+        Deneyimizin bulguları oyunda doğrudan strateji olur:</p>
+        <ul>
+          <li>Kol bükükken pseudoinverse ve küçük λ hızlıdır; büyük λ gereksiz yere yavaşlatır.</li>
+          <li>Kol düzken pseudoinverse dev ham komutlar üretir: motor şoku ve kırılan kristaller. DLS (λ ≈ 0.5) güvenlidir.</li>
+          <li>Erişilemeyen hedefte hiçbir yöntem başarılı olamaz. Küçük λ ile kol boşuna dönüp durur ve enerji harcar.</li>
+        </ul>
+      </div>
+    </section>
+  </article>
+</main>
+
+<div id="tooltip" class="tooltip" hidden></div>
+
+<script src="js/ik.js"></script>
+<script src="js/format.js"></script>
+<script src="js/chart.js"></script>
+<script src="js/armview.js"></script>
+<script src="js/lab.js"></script>
+<script src="js/game.js"></script>
+<script src="js/guide.js"></script>
+<script src="js/tour.js"></script>
+<script src="js/race.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>
