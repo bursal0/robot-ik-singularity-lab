@@ -25,6 +25,9 @@
       note: 'C · Erişilemeyen hedef: sıfır hata imkânsız, en küçük olası hata √10 − 2.4 ≈ 0.762.' },
     { id: 'S', name: 'Sınır hedefi', desc: '(2.35, 0.1) erişimin %98\'i', th: [0, 60, -30], target: [2.35, 0.1],
       note: 'S · Sınır hedefi: hedefe ulaşmak için kol neredeyse düzleşmek zorunda. Tekillik grafiğini izle.' },
+    { id: 'N', name: 'NaN avı', desc: 'STM32F4 (float32) + gömülü PINV, kol 0.001° bükük', th: [25, 0.001, 0.001], target: [1.875, 1.414],
+      hw: { board: 'f4', fmt: 'f32', impl: 'closed', enc: 'ideal' },
+      note: 'N · NaN avı: ucuz bir kart (STM32F4, float32) ve 2×2 kapalı formüllü gömülü PINV. Kol neredeyse düz olduğu için det = ac − b² float32\'de tam 0\'a yuvarlanıyor → NaN. Aynı kart ve aynı işlem sayısıyla DLS sorunsuz.' },
   ];
 
   const st = {
@@ -34,7 +37,20 @@
     t: 0, playing: false, speed: 4, microMethod: 'pinv',
     scenario: 'A', note: null, dragging: false, an: 'err',
     microOpen: new Set([5]),
+    hw: { board: 'pc', fmt: 'f64', impl: 'svd', enc: 'ideal' },
   };
+  // ------------------------------------------------------------------------
+  // Donanım: varsayılan (Bilgisayar · float64 · SVD · ideal sensör) yolunda
+  // her şey eskisi gibi IK.solve ile çalışır; Python karşılaştırma testleri aynı kalır.
+  // ------------------------------------------------------------------------
+  const PC = { id: 'pc', name: 'Bilgisayar (Colab)', chip: 'x86-64', mhz: 3000, fpu: 'f64', formats: ['f64', 'f32', 'f16'], note: 'Projenin bütün sonuçları bu ayarla üretildi.' };
+  const hwBoard = () => (st.hw.board === 'pc' ? PC : HW.board(st.hw.board));
+  const hwBits = () => HW.encoder(st.hw.enc).bits;
+  const hwActive = () => st.hw.fmt !== 'f64' || st.hw.impl !== 'svd' || Number.isFinite(hwBits());
+  function solveL(method, th0, target, opts) {
+    if (!hwActive()) return IK.solve(method, th0, target, L, opts);
+    return HW.solve(method, th0, target, L, { ...opts, fmt: st.hw.fmt, impl: st.hw.impl, encoderBits: hwBits() });
+  }
   let res = null, tMax = 0, version = 0;
   const views = {}, charts = {};
   let lastMicroKey = '', lastLamKey = '', lastAnKey = '';
@@ -54,8 +70,8 @@
   function recompute() {
     const opts = { tol: tol(), maxIter: st.maxIter, maxStep: maxStep() };
     res = {
-      pinv: IK.solve('pinv', theta0(), st.target, L, opts),
-      dls: IK.solve(st.rMethod, theta0(), st.target, L, { ...opts, ...rOpts() }),
+      pinv: solveL('pinv', theta0(), st.target, opts),
+      dls: solveL(st.rMethod, theta0(), st.target, { ...opts, ...rOpts() }),
     };
     NAMES.dls = RNAMES[st.rMethod];
     D = `<span class="c-dls">${RNAMES[st.rMethod]}</span>`;
@@ -122,13 +138,17 @@
   }
 
   function reasonTr(r) {
-    return { max_iter: 'max_iter doldu', non_finite_step: 'sonlu olmayan adım', pinv_failed: 'pinv hatası', linear_solve_failed: 'çözüm hatası', converged: 'yakınsadı' }[r] || r;
+    return { max_iter: 'max_iter doldu', non_finite_step: 'sonlu olmayan adım', pinv_failed: 'pinv hatası', linear_solve_failed: 'çözüm hatası', converged: 'yakınsadı',
+      nan_command: '💥 NaN komutu', sensor_stop: 'sensöre göre vardı, gerçekte değil' }[r] || r;
   }
 
   function updateFooters() {
     for (const m of ['pinv', 'dls']) {
       const r = res[m], S = r.stats;
-      $('foot-' + m).innerHTML = r.success
+      $('foot-' + m).innerHTML = r.terminationReason === 'nan_command'
+        ? `<span style="color:#c084fc"><b>💥 ${r.nanAt}. iterasyonda NaN.</b></span> det = ac − b² ${HW.FORMATS[r.fmt].name}'de 0'a yuvarlandı; motora "sayı değil" komutu giderdi. Kol olduğu yerde kaldı.`
+        : r.sensorStop ? `<b>${r.iterations}</b> iterasyonda sensöre göre vardı, ama gerçek hata <b>${F.sci(r.finalError, 3)}</b> (≥ tol). Encoder çözünürlüğü tol'den kaba.`
+        : r.success
         ? `<b>${r.iterations}</b> iterasyonda yakınsadı · en büyük ham adım <b>${F.sci(S.maxRawStep, 3)}</b> rad · toplam hareket <b>${F.sci(S.totalJointMotion, 3)}</b> rad`
         : `<b>${r.iterations}</b> iterasyonda <span style="color:var(--danger)">yakınsamadı</span> · son hata <b>${F.sci(r.finalError, 3)}</b> · toplam hareket <b>${F.sci(S.totalJointMotion, 3)}</b> rad`;
     }
@@ -169,13 +189,20 @@
       parts.push(`${p.success ? P : D} <b>${ok.iterations}</b> iterasyonda yakınsadı, ${p.success ? D : P} ise <span class="bad">${bad.iterations} iterasyonda yakınsayamadı</span>${!p.success ? '' : st.rMethod === 'dls' && st.lam >= 0.5 ? ' (λ büyük: adımlar fazla sönümlendi)' : ''}.`);
     } else parts.push(`<span class="bad">İki yöntem de ${st.maxIter} iterasyonda yakınsamadı.</span>`);
 
-    const rp = p.stats.maxRawStep, rd = d.stats.maxRawStep;
-    if (rp > 3 * rd && rp > 1) parts.push(`Ama pseudoinverse'in en büyük ham adımı <b>${F.sci(rp, 3)} rad</b>, ${D} yönteminkinin <b>${F.short(rp / rd)} katı</b>. Tekillik etkisi bu.`);
+    const isNaN_ = (r) => r.terminationReason === 'nan_command';
+    const rp = isNaN_(p) ? Infinity : p.stats.maxRawStep, rd = isNaN_(d) ? Infinity : d.stats.maxRawStep;
+    if (isNaN_(p) || isNaN_(d)) { /* NaN cümlesi yukarıda */ } else if (rp > 3 * rd && rp > 1) parts.push(`Ama pseudoinverse'in en büyük ham adımı <b>${F.sci(rp, 3)} rad</b>, ${D} yönteminkinin <b>${F.short(rp / rd)} katı</b>. Tekillik etkisi bu.`);
     else if (rp > 5) parts.push(`İki yöntem de büyük ham adımlar istedi (en büyük ${F.sci(Math.max(rp, rd), 3)} rad).`);
+    if (hwActive()) {
+      const nanM = ['pinv', 'dls'].filter((m) => res[m].terminationReason === 'nan_command');
+      if (nanM.length) parts.unshift(`<span class="bad">💥 ${nanM.map((m) => (m === 'pinv' ? P : D)).join(' ve ')} NaN üretti</span> (${HW.FORMATS[st.hw.fmt].name}${st.hw.impl === 'closed' ? ', gömülü kapalı form' : ''}).`);
+      const sen = ['pinv', 'dls'].filter((m) => res[m].sensorStop);
+      if (sen.length) parts.push(`Encoder (${HW.encoder(st.hw.enc).name}) yüzünden ${sen.map((m) => (m === 'pinv' ? P : D)).join(' ve ')} "vardım" dedi ama gerçek hata tol'den büyük.`);
+    }
     $('insightSum').innerHTML = parts.join(' ');
 
     const duel = (label, a, b, fmt, lowerBetter = true) => {
-      const eq = Math.abs(a - b) <= 1e-12 * Math.max(1, Math.abs(a));
+      const eq = a === b || (Number.isFinite(a) && Number.isFinite(b) && Math.abs(a - b) <= 1e-12 * Math.max(1, Math.abs(a)));
       const pw = !eq && (lowerBetter ? a < b : a > b), dw = !eq && !pw;
       return `<div class="duel"><div class="dk">${label}</div><div class="dv"><span class="p ${pw ? 'win' : ''}">${fmt(a)}</span><span class="d ${dw ? 'win' : ''}">${fmt(b)}</span></div>
         <div class="dw">${eq ? 'berabere' : `daha iyi: ${pw ? P : D}`}</div></div>`;
@@ -183,8 +210,8 @@
     const itv = (r) => (r.success ? r.iterations : Infinity);
     $('duels').innerHTML = [
       duel('Hız (iterasyon)', itv(p), itv(d), (v) => (v === Infinity ? '✗' : v)),
-      duel('En büyük ham adım', rp, rd, (v) => F.short(v)),
-      duel('Toplam eklem hareketi', p.stats.totalJointMotion, d.stats.totalJointMotion, (v) => F.short(v)),
+      duel('En büyük ham adım', rp, rd, (v) => (v === Infinity ? '💥 NaN' : F.short(v))),
+      duel('Toplam eklem hareketi', isNaN_(p) ? Infinity : p.stats.totalJointMotion, isNaN_(d) ? Infinity : d.stats.totalJointMotion, (v) => (v === Infinity ? '💥 NaN' : F.short(v))),
     ].join('');
   }
 
@@ -318,7 +345,7 @@
       const ts = [];
       for (let i = 0; i < 7; i++) {
         const t0 = performance.now();
-        IK.solve(m === 'dls' ? st.rMethod : m, theta0(), st.target, L, { tol: tol(), maxIter: st.maxIter, maxStep: maxStep(), ...(m === 'dls' ? rOpts() : {}) });
+        solveL(m === 'dls' ? st.rMethod : m, theta0(), st.target, { tol: tol(), maxIter: st.maxIter, maxStep: maxStep(), ...(m === 'dls' ? rOpts() : {}) });
         ts.push(performance.now() - t0);
       }
       ts.sort((a, b) => a - b); return ts[3];
@@ -457,6 +484,8 @@
     const name = m === 'pinv' ? 'Pseudoinverse' : rLabel();
     const lines = [];
     if (r.success) lines.push(`<span class="good">Yakınsadı.</span> ‖e‖ &lt; tol = ${F.sci(tol(), 1)} koşulu <b>${r.iterations}</b> iterasyonda sağlandı.`);
+    else if (r.terminationReason === 'nan_command') lines.push(`<span class="bad">💥 ${r.nanAt}. iterasyonda NaN.</span> Gömülü formüldeki det = ac − b², ${HW.FORMATS[r.fmt].name}'de tam 0'a yuvarlandı. 1/0 = ∞ ve ∞ − ∞ = NaN: motora "sayı değil" komutu giderdi, bu yüzden kontrolcü durdu. Aynı kartta DLS'nin λ² terimi determinantı sıfırdan uzak tutar.`);
+    else if (r.sensorStop) lines.push(`<span class="bad">Sensöre göre vardı, gerçekte değil.</span> Encoder'ın gördüğü hata tol'ün altına indi, ama kolun gerçek hatası ${F.sci(r.finalError, 3)}.`);
     else lines.push(`<span class="bad">Yakınsamadı.</span> ${r.iterations} iterasyonda tol'a inilemedi.`);
     if (!ri.reachable) lines.push(`Hedef erişim dışında (r = ${F.fix(ri.r, 3)} &gt; 2.4). En küçük olası hata <b>${F.fix(ri.minPossibleError, 6)}</b>; bu yöntem ondan ${F.sci(r.finalError - ri.minPossibleError, 3)} fazla kaldı.`);
     return `<div class="story"><div class="st-title">${name} · son durum</div>${lines.join(' ')}</div>
@@ -512,7 +541,7 @@
     const rows = probs.map((p, i) => {
       const o = {};
       for (const m of ['pinv', 'dls']) {
-        const r = IK.solve(m === 'dls' ? st.rMethod : m, p.theta0, p.target, L, m === 'dls' ? { ...opts, ...rOpts() } : opts);
+        const r = solveL(m === 'dls' ? st.rMethod : m, p.theta0, p.target, m === 'dls' ? { ...opts, ...rOpts() } : opts);
         const s2 = IK.motionStats(r);
         o[m] = { success: r.success, iters: r.iterations, err: r.finalError, raw: s2.maxRawStep, motion: s2.totalJointMotion, ratio: s2.pathRatio };
       }
@@ -659,6 +688,7 @@
   }
 
   function fullRender() {
+    renderHwBanner();
     renderArms();
     updateCursor();
     renderMicro();
@@ -670,6 +700,7 @@
     const sc = SCENARIOS.find((s) => s.id === id);
     st.scenario = id; st.note = null;
     st.theta0Deg = sc.th.slice();
+    if (sc.hw) { st.hw = { ...sc.hw }; syncHw(); }
     if (sc.targetOffset) { const p = IK.fk(theta0(), L); st.target = [p[0] + sc.targetOffset[0], p[1] + sc.targetOffset[1]]; }
     else st.target = sc.target.slice();
     changed({ custom: false });
@@ -686,6 +717,7 @@
     if (p.tol) st.tolExp = Math.max(-6, Math.min(-2, Math.round(Math.log10(p.tol))));
     if (p.maxStep !== undefined) { const idx = MAX_STEPS.indexOf(p.maxStep); st.maxStepIdx = idx >= 0 ? idx : 2; }
     if (p.method) setMicroMethod(p.method === 'pinv' ? 'pinv' : 'dls');
+    if (p.hw) { st.hw = { ...p.hw }; syncHw(); }
     changed({ custom: false });
   }
 
@@ -738,7 +770,51 @@
     cv.addEventListener('pointercancel', up);
   }
 
+  // ------------------------------------------------------------------------
+  // Donanım paneli
+  // ------------------------------------------------------------------------
+  function syncHw() {
+    const b = hwBoard();
+    if (!b.formats.includes(st.hw.fmt)) st.hw.fmt = b.formats[0];
+    $('hwBoard').value = st.hw.board;
+    $('hwFmt').innerHTML = b.formats.map((f) => {
+      const m = st.hw.board === 'pc' ? 'hw' : HW.execMode(b, f);
+      return `<button data-f="${f}" class="${st.hw.fmt === f ? 'active' : ''}">${HW.FORMATS[f].name}<small>${m === 'hw' || m === 'hw64' ? 'donanım' : m === 'f16cv' ? 'dönüşümlü' : 'yazılım'}</small></button>`;
+    }).join('');
+    document.querySelectorAll('#hwImpl button').forEach((x) => x.classList.toggle('active', x.dataset.i === st.hw.impl));
+    document.querySelectorAll('#hwEnc button').forEach((x) => x.classList.toggle('active', x.dataset.e === st.hw.enc));
+    const f = HW.FORMATS[st.hw.fmt], bits = hwBits(), q = HW.tickOf(bits), tipQ = (q * 2.4) / 2;
+    const warn = Number.isFinite(bits) && tipQ > tol();
+    $('hwInfo').innerHTML = `<div><b>${esc(b.name)}</b> · ${esc(b.chip)}${b.mhz ? ` · ${b.mhz} MHz` : ''}</div>
+      <div>ε = <b>${F.sci(f.eps, 2)}</b> (≈ ${f.digits} basamak) · her işlem bu formata yuvarlanıyor</div>
+      <div>${Number.isFinite(bits) ? `Encoder ${bits} bit: bir çentik ${(360 / 2 ** bits).toPrecision(2)}° → uçta ±${F.sci(tipQ * 1000, 2)} mm` : 'Sensör ideal (gerçekte yok)'}</div>
+      ${warn ? `<div class="hw-warn">⚠ tol (${F.sci(tol(), 1)}) sensörün çözünürlüğünden küçük: robot sensöre bakıp "vardım" diyebilir ama gerçekte varmamış olur.</div>` : ''}
+      ${hwActive() ? '' : '<div class="muted">Varsayılan ayar: sonuçlar Colab defteriyle birebir aynı.</div>'}`;
+  }
+  const esc = (x) => String(x).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  function renderHwBanner() {
+    const el = $('hwBanner'); if (!el) return;
+    el.hidden = !hwActive();
+    if (!hwActive()) return;
+    const b = hwBoard(), bits = hwBits();
+    el.innerHTML = `<span class="hwb-t">Donanım modu</span><span>🧠 ${esc(b.name)}</span><span>${HW.FORMATS[st.hw.fmt].name} · ε ${F.sci(HW.FORMATS[st.hw.fmt].eps, 1)}</span><span>PINV: ${st.hw.impl === 'closed' ? 'gömülü (Jᵀ(JJᵀ)⁻¹)' : 'SVD'}</span><span>👁️ ${Number.isFinite(bits) ? bits + ' bit encoder' : 'ideal sensör'}</span><button class="btn small ghost" id="hwReset">Bilgisayara dön</button>`;
+    $('hwReset').onclick = () => { st.hw = { board: 'pc', fmt: 'f64', impl: 'svd', enc: 'ideal' }; syncHw(); changed({ custom: false }); };
+  }
+  function openHardware() {
+    const d = $('hwAcc'); d.open = true; d.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    d.classList.add('flash'); setTimeout(() => d.classList.remove('flash'), 1400);
+  }
+  function initHw() {
+    $('hwBoard').innerHTML = [PC, ...HW.BOARDS].map((b) => `<option value="${b.id}">${esc(b.name)}${b.id === 'pc' ? ' · varsayılan' : ` · ${b.fpu === 'none' ? 'FPU yok' : HW.FORMATS[b.fpu].name + ' FPU'}`}</option>`).join('');
+    $('hwBoard').addEventListener('change', () => { st.hw.board = $('hwBoard').value; st.hw.fmt = hwBoard().formats[0]; if (st.hw.board !== 'pc' && st.hw.impl === 'svd') st.hw.impl = 'closed'; syncHw(); changed({ custom: false }); });
+    $('hwFmt').addEventListener('click', (ev) => { const b = ev.target.closest('[data-f]'); if (b) { st.hw.fmt = b.dataset.f; syncHw(); changed({ custom: false }); } });
+    $('hwImpl').addEventListener('click', (ev) => { const b = ev.target.closest('[data-i]'); if (b) { st.hw.impl = b.dataset.i; syncHw(); changed({ custom: false }); } });
+    $('hwEnc').addEventListener('click', (ev) => { const b = ev.target.closest('[data-e]'); if (b) { st.hw.enc = b.dataset.e; syncHw(); changed({ custom: false }); } });
+    syncHw();
+  }
+
   function init() {
+    initHw();
     $('scenarioList').innerHTML = SCENARIOS.map((s) =>
       `<button class="scen-pill" data-id="${s.id}" data-tip="${s.desc}"><span class="sc-id">${s.id}</span>${s.name}</button>`).join('');
     $('scenarioList').addEventListener('click', (ev) => { const b = ev.target.closest('.scen-pill'); if (b) loadScenario(b.dataset.id); });
@@ -784,7 +860,7 @@
       setRMethod(b.dataset.r);
     });
     $('maxStep').addEventListener('input', () => { st.maxStepIdx = +$('maxStep').value; changed({ custom: false }); });
-    $('tol').addEventListener('input', () => { st.tolExp = +$('tol').value; changed({ custom: false }); });
+    $('tol').addEventListener('input', () => { st.tolExp = +$('tol').value; syncHw(); changed({ custom: false }); });
     $('maxIter').addEventListener('input', () => { st.maxIter = +$('maxIter').value; changed({ custom: false }); });
     $('btnStraighten').addEventListener('click', () => { st.theta0Deg[1] = 0.1; st.theta0Deg[2] = 0.1; changed(); });
     $('btnFromCurrent').addEventListener('click', () => {
@@ -847,5 +923,5 @@
     return false;
   }
 
-  root.Lab = { init, loadScenario, loadProblem, onKey, setRMethod, _st: st, _res: () => res, setLambda: (l) => { st.lam = l; changed({ custom: false }); }, fullRender, setAnalysis, play };
+  root.Lab = { init, loadScenario, loadProblem, onKey, setRMethod, openHardware, _st: st, _res: () => res, setLambda: (l) => { st.lam = l; changed({ custom: false }); }, fullRender, setAnalysis, play };
 })(window);

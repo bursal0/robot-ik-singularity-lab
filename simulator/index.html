@@ -8,7 +8,7 @@
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://bursal0.github.io/robot-ik-singularity-lab/">
 <meta property="og:title" content="Robot IK Singularity Lab: live interactive simulator">
-<meta property="og:description" content="Numerically stable inverse kinematics near singularities: adaptive damping, 320k GPU solves with JAX, 508x faster than NumPy.">
+<meta property="og:description" content="Numerically stable inverse kinematics near singularities: adaptive damping, 320k GPU solves with JAX, float32 microcontroller study and a rover workshop.">
 <meta property="og:image" content="https://bursal0.github.io/robot-ik-singularity-lab/og-image.jpg">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="627">
@@ -31,6 +31,8 @@
     <button class="tab active" data-tab="lab" role="tab">Laboratuvar</button>
     <button class="tab" data-tab="game" role="tab">Mars Görevi</button>
     <button class="tab" data-tab="race" role="tab">Rover Yarışı</button>
+    <button class="tab" data-tab="shop" role="tab">Rover Atölyesi</button>
+    <button class="tab" data-tab="num" role="tab">Sayılar ve Donanım</button>
     <button class="tab" data-tab="guide" role="tab">Nasıl Çalışır?</button>
   </nav>
   <div class="course">Robot IK Singularity Lab</div>
@@ -145,6 +147,21 @@
           </div>
         </details>
 
+        <details class="acc hw-acc" id="hwAcc">
+          <summary>Donanım · işlemci ve sensör <span class="new-pill">yeni</span></summary>
+          <div class="acc-body">
+            <div class="field-lbl">İşlemci kartı <span class="tip" data-tip="Hesapları yapan kart. Kartın sayı formatı (float64/32/16) her işlemin kaç basamakla yuvarlanacağını belirler. Varsayılan 'Bilgisayar' projedeki Colab sonuçlarıyla birebir aynıdır.">?</span></div>
+            <select id="hwBoard"></select>
+            <div class="field-lbl">Sayı formatı <span class="tip" data-tip="float64 ≈ 16 basamak, float32 ≈ 7, float16 ≈ 3. Kartın FPU'sunun bilmediği format yazılımla (yavaş) hesaplanır.">?</span></div>
+            <div class="fmt-seg" id="hwFmt"></div>
+            <div class="field-lbl">PINV nasıl yazıldı? <span class="tip" data-tip="SVD: tekil değerlerle, sağlam ama ağır. Gömülü: Jᵀ(JJᵀ)⁻¹ — 2×2 matrisi lise formülüyle ters alır; mikrodenetleyicide en ucuz yol, ama det = ac − b² tekillikte 0'a yuvarlanabilir. DLS de aynı kapalı formülle hesaplanır (+λ²).">?</span></div>
+            <div class="seg" id="hwImpl"><button data-i="svd">SVD</button><button data-i="closed">Gömülü kapalı form</button></div>
+            <div class="field-lbl">Eklem encoder'ı <span class="tip" data-tip="Açıyı ölçen sensör. N bit encoder bir turu 2^N çentiğe böler; robot yalnızca en yakın çentiği görür.">?</span></div>
+            <div class="seg" id="hwEnc"><button data-e="ideal">İdeal</button><button data-e="e16">16 bit</button><button data-e="e14">14</button><button data-e="e12">12</button><button data-e="e10">10</button></div>
+            <div class="hw-info" id="hwInfo"></div>
+          </div>
+        </details>
+
         <details class="acc">
           <summary>Görünüm katmanları</summary>
           <div class="acc-body">
@@ -160,6 +177,7 @@
 
       <!-- Orta: iki kol -->
       <section class="stage">
+        <div class="hw-banner" id="hwBanner" hidden></div>
         <div class="arm-pair">
           <div class="arm-card pinv">
             <div class="arm-head">
@@ -317,6 +335,7 @@
       <div class="panel console-box rover-box">
         <h4>Rover donanımı</h4>
         <button class="btn small tool" id="gTwin" data-tip="Dijital ikiz: seçtiğin yöntem ve parametrelerle kolu önce sanal olarak çalıştırır. Kolun izleyeceği yolu kesikli hayaletlerle, tahmini iterasyonu, enerjiyi ve şok riskini gösterir. Gerçek hareket yapılmaz. Kısayol: T">🧪 Dijital ikiz <span class="cost">−3% batarya</span></button>
+        <button class="btn small tool" id="gBoard" data-tip="Kontrol kartı. Rover ucuz STM32F4 (float32) ile başlar: her işlem ~7 basamakla yuvarlanır ve PINV en ucuz yoldan, 2×2 kapalı formülle hesaplanır. Kol neredeyse düzken bu NaN üretebilir. STM32H7 float64 FPU ile projedeki hesabın aynısını yapar.">🧠 STM32F4 → STM32H7 <span class="cost">80 puan</span></button>
         <button class="btn small tool" id="gExtend" data-tip="Son kol parçasını 0.6'dan 1.1'e uzatır: erişim 2.4 → 2.9. Zirvedeki 'tuzak' kristale bile uzanabilirsin, ama kol daha sık düz (tekil) pozlara girer.">🦾 Uzatma modülü <span class="cost">150 puan</span></button>
         <button class="btn small tool danger" id="gRepair" hidden data-tip="Kilitlenen 3. eklemi onarır; kol yeniden 3 serbestlik derecesine kavuşur.">🔧 Eklemi tamir et <span class="cost">−12% batarya</span></button>
       </div>
@@ -346,6 +365,7 @@
         <li><b>Batarya:</b> Sürüş, eklem hareketi ve hesaplama batarya tüketir. Batarya biterse görev biter; kalan batarya bonus puandır.</li>
         <li><b>Mantıksal açıklama:</b> Her denemeden sonra <b>Mantıksal açıkla</b> düğmesi, en iyi seçeneğin neden en iyi olduğunu formüller ve gerçek ölçümlerle uzun uzun anlatır.</li>
         <li><b>Rover donanımı:</b> 🧪 Dijital ikiz, seçtiğin ayarlarla kolu önce sanal olarak çalıştırıp sonucu tahmin eder. 🦾 Uzatma modülü kolu uzatır (erişim 2.9). 🔧 Tamir kilitlenen eklemi açar.</li>
+        <li><b>Kontrol kartı:</b> Rover ucuz bir <b>STM32F4 (float32)</b> kartla başlar. Her hesap ~7 basamakla yapılır; kol neredeyse düzken gömülü PINV <b>NaN</b> üretip kontrolcüyü çökertebilir (−40 puan). 80 puana <b>STM32H7 (float64)</b>'e yükseltebilirsin. Ayrıntı: <b>Sayılar ve Donanım</b> sekmesi.</li>
         <li><b>Zor mod:</b> Batarya %75'ten başlar. <b>Meteorit parçaları</b> (300 puan) 10⁻⁶ hassasiyet ister. Üçüncü örnekten sonra <b>3. eklem kilitlenir</b>: kol 2 eklemli gibi davranır ve yeni tekillikler ortaya çıkar.</li>
         <li><b>İpucu:</b> Kol düz kaldıysa bir sonraki hedefte pseudoinverse tehlikelidir. Bazı taşlar hiç erişilemez; oraya uzanmak boşa enerji demektir.</li>
       </ol>
@@ -418,6 +438,205 @@
   <div class="modal" id="raceOptModal" hidden>
     <div class="modal-card panel explain-card"><button class="modal-x" onclick="this.closest('.modal').hidden=true" aria-label="Kapat">✕</button><div id="raceOptBody"></div></div>
   </div>
+</main>
+
+<!-- =====================================================================
+     ROVER ATÖLYESİ
+     ===================================================================== -->
+<main id="tab-shop" class="tabpane">
+  <div class="shop">
+    <header class="shop-hero">
+      <div>
+        <div class="kicker">Rover Atölyesi · gömülü donanım</div>
+        <h1>Kendi rover'ını kur. Test pistinde dene.</h1>
+        <p>Robotun <b>beynini</b> (işlemci kartı), <b>gözlerini</b> (eklem encoder'ları), <b>kolunu</b> ve <b>yazılımını</b> (IK yöntemi) seç. Parçaları raftan montaj alanına <b>sürükle</b> ya da <b>Tak</b>'a bas. Sonra rover'ı üç teste sok: hesapları gerçekten o kartın sayı hassasiyetiyle yapılır.</p>
+      </div>
+      <div class="shop-presets"><div class="muted sp-lbl">Hazır tasarımlar</div><div id="shopPresets"></div></div>
+    </header>
+
+    <section class="shop-main">
+      <aside class="panel shop-shelf">
+        <div class="shelf-tabs seg" id="shopShelfTabs">
+          <button data-cat="board" class="active">🧠 Beyin</button>
+          <button data-cat="encoder">👁️ Gözler</button>
+          <button data-cat="arm">🦾 Kol</button>
+          <button data-cat="solver">💾 Yazılım</button>
+        </div>
+        <div class="shelf-list" id="shopShelf"></div>
+      </aside>
+
+      <section class="panel shop-bay-wrap">
+        <canvas id="shopBay" class="shop-bay"></canvas>
+        <div class="slot-bar" id="shopSlots"></div>
+        <div class="bay-actions">
+          <div class="tol-pick"><span class="muted">Görev hassasiyeti</span>
+            <div class="seg" id="shopTol"><button data-tol="0.001" class="active">1 mm</button><button data-tol="0.0001" data-tip="Projedeki tol = 10⁻⁴ (kol birimi metre sayılırsa 0.1 mm)">0.1 mm · projedeki</button></div>
+          </div>
+          <label class="check small"><input type="checkbox" id="shopFast"> Hızlı test</label>
+          <button class="btn small ghost" id="shopReset">Sökülsün</button>
+          <div class="run-wrap"><button class="btn primary" id="shopRun" disabled>Test pistine çık →</button><div class="muted run-hint" id="shopRunHint"></div></div>
+        </div>
+      </section>
+
+      <aside class="panel shop-sheet-wrap">
+        <div class="sheet-top"><h3>Teknik kart</h3><b id="shopPrice">$0</b></div>
+        <div id="shopSheet"></div>
+      </aside>
+    </section>
+
+    <section class="panel shop-track" id="shopTrack">
+      <div class="track-head"><h2>Test pisti</h2><p class="muted">Üç istasyon. Her biri gerçek hesap: her toplama ve çarpma seçtiğin formatta yuvarlanır, kol açısını encoder'dan okur.</p></div>
+      <div class="stations">
+        <div class="station" id="st1">
+          <div class="st-top"><span class="st-n">1</span><div><h3>Tekillik tüneli</h3><p>Kol adım adım düzleşir. Her bükülmede aynı küçük düzeltme adımı hesaplanır ve kusursuz cevapla karşılaştırılır. Çubuk %1 çizgisini geçerse adım bozuk demektir.</p></div></div>
+          <canvas id="st1Cv" class="st-cv"></canvas>
+          <div class="st-res" id="st1Res"></div>
+        </div>
+        <div class="station" id="st2">
+          <div class="st-top"><span class="st-n">2</span><div><h3>60 görev</h3><p>Projedeki 60 problem (seed 2026): 30 normal, 30 kol-neredeyse-düz başlangıç. Rover her hedefe baştan sona uzanır.</p></div></div>
+          <div class="st2-wrap">
+            <div class="st2-row"><span>Normal</span></div><div class="st2-row"><span>Yakın tekil</span></div>
+            <div class="st2-grid" id="st2Grid"></div>
+          </div>
+          <div class="st2-legend"><span><i class="dot ok"></i>başarılı</span><span><i class="dot sensor"></i>"vardım" sandı</span><span><i class="dot fail"></i>ulaşamadı</span><span><i class="dot nan"></i>NaN</span></div>
+          <div class="st-res" id="st2Res"></div>
+        </div>
+        <div class="station" id="st3">
+          <div class="st-top"><span class="st-n">3</span><div><h3>Gerçek zaman</h3><p>Robot saniyede 1000 kez karar verir: her karar için <b>1 ms</b> var. Bir IK adımı bu sürenin ne kadarını yiyor?</p></div></div>
+          <div class="st3-bar" id="st3Bar"></div>
+          <div class="muted st3-txt" id="st3Txt"></div>
+          <div class="st-res" id="st3Res"></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="panel shop-report" id="shopReport" hidden></section>
+
+    <section class="shop-bottom">
+      <div class="panel shop-chal-wrap">
+        <div class="track-head"><h2>Görevler <span class="muted" id="shopBadgeCount"></span></h2><p class="muted">Her biri bir mühendislik sorusu. Karşılayan rover'ı test edince rozet kazanırsın.</p></div>
+        <div class="chals" id="shopChallenges"></div>
+      </div>
+      <div class="panel shop-gar-wrap">
+        <div class="track-head"><h2>Garaj</h2><p class="muted">Kaydettiğin rover'lar yan yana.</p></div>
+        <div id="shopGarage"></div>
+      </div>
+    </section>
+  </div>
+</main>
+
+<!-- =====================================================================
+     SAYILAR VE DONANIM (anlatım)
+     ===================================================================== -->
+<main id="tab-num" class="tabpane">
+  <article class="num">
+    <header class="num-hero">
+      <div class="kicker">Sıfırdan anlatım · 6 kısa durak</div>
+      <h1>Bilgisayar sayıları nasıl saklar — ve robot bunu neden umursar?</h1>
+      <p>Robot kolu hesaplayan küçük işlemci, sayıları <b>sınırlı sayıda basamakla</b> tutar. Bu sayfada bunun ne demek olduğunu oynayarak göreceksin: önce sayının içine bakacağız, sonra bu küçük hatanın tekillik yakınında nasıl dev bir hataya dönüştüğünü.</p>
+      <nav class="num-chain" id="numChain">
+        <a href="#nb-bits"><b>1</b><span>Sayının içi</span></a><i>→</i>
+        <a href="#nb-ruler"><b>2</b><span>Sayı cetveli</span></a><i>→</i>
+        <a href="#nb-eps"><b>3</b><span>Makine epsilonu</span></a><i>→</i>
+        <a href="#nb-cancel"><b>4</b><span>Yıkıcı sadeleşme</span></a><i>→</i>
+        <a href="#nb-amp"><b>5</b><span>Hoparlör: κ</span></a><i>→</i>
+        <a href="#nb-enc"><b>6</b><span>Sensör</span></a>
+      </nav>
+    </header>
+
+    <section class="nb panel" id="nb-bits">
+      <div class="nb-head"><span class="nb-n">1</span><div><h2>Sayının içi: bilimsel gösterim, ama ikilik tabanda</h2>
+        <p>Bilgisayar bir ondalıklı sayıyı <b>üç parça</b> hâlinde saklar: <span class="c-sign">işaret</span> (artı mı eksi mi), <span class="c-exp">üs</span> (sayı ne kadar büyük) ve <span class="c-man">anlamlı basamaklar</span> (sayının "rakamları"). Tıpkı 0.000123 = 1.23 × 10⁻⁴ yazmak gibi, sadece 10 yerine 2'nin kuvvetleri kullanılır. <b>Kutulara tıkla</b>: her biri bir bit, 0 ile 1 arasında değişir.</p></div></div>
+      <div class="nb-body bits-wrap">
+        <div class="bits-ctl">
+          <div class="seg" id="numBitFmt"><button data-f="f32" class="active">float32 · 32 bit</button><button data-f="f16">float16 · 16 bit</button></div>
+          <label class="bits-in">Bir sayı yaz <input type="text" id="numVal" value="2.4" inputmode="decimal"></label>
+          <div class="bits-pre" id="numBitPre"><button data-v="0.1">0.1</button><button data-v="2.4">2.4</button><button data-v="3.14159265358979">π</button><button data-v="0.333333333333333">1/3</button><button data-v="1000000.1">1 000 000.1</button><button data-v="-0.0001">−0.0001</button></div>
+        </div>
+        <div class="bits" id="numBits"></div>
+        <div class="bits-dec" id="numBitDec"></div>
+      </div>
+      <p class="nb-take"><b>Özetle:</b> float32'nin anlamlı kısmı 23 (+1 gizli) bit, yani yaklaşık <b>7 ondalık basamak</b>. 0.1 gibi "masum" bir sayı bile ikilik tabanda sonsuz uzar; kesilir ve küçük bir hata kalır.</p>
+    </section>
+
+    <section class="nb panel" id="nb-ruler">
+      <div class="nb-head"><span class="nb-n">2</span><div><h2>Sayı cetveli: aradaki sayılar yok</h2>
+        <p>Sınırlı bit = sınırlı sayıda sayı. Bilgisayarın yazabildiği sayılar bir cetvelin çizgileri gibidir; <b>iki çizgi arasındaki bir değeri yazamaz</b>, en yakın çizgiye yuvarlar. Yakınlaştır ve çizgilerin her formatta ne kadar seyrek olduğunu gör. Fareyi cetvelin üzerinde gezdir: o noktanın hangi çizgiye yuvarlandığını gösterir.</p></div></div>
+      <div class="nb-body">
+        <div class="ruler-ctl">
+          <div class="seg" id="numRulerC"><button data-c="1">1 civarı</button><button data-c="2.4" class="active">2.4 civarı (kolun boyu)</button><button data-c="1000">1000 civarı</button></div>
+          <label class="zoom-l">Yakınlaştırma <input type="range" id="numZoom" min="0" max="8" step="0.05" value="2.6"><output id="numZoomV"></output></label>
+        </div>
+        <canvas id="numRuler" class="num-cv ruler-cv"></canvas>
+      </div>
+      <p class="nb-take"><b>Özetle:</b> Çizgiler arası mesafe sayının büyüklüğüyle orantılıdır (göreli hassasiyet sabittir). float16'da 2.4'ün komşuları arasında <b>0.002</b> var: 2.4 metrelik kolda yaklaşık <b>2 mm'lik</b> bir cetvel.</p>
+    </section>
+
+    <section class="nb panel" id="nb-eps">
+      <div class="nb-head"><span class="nb-n">3</span><div><h2>Makine epsilonu: 1'e ne kadar küçük bir şey ekleyebilirim?</h2>
+        <p>Kaydırıcıyla x'i küçült ve bilgisayara <b>1 + x</b> hesaplat. Bir noktadan sonra x o kadar küçük olur ki 1'in yanında <b>kaybolur</b>: sonuç tam 1 çıkar. Bu sınıra <b>makine epsilonu (ε)</b> denir. Her işlemde yapılabilen en büyük göreli hata onun yarısıdır: <b>u = ε/2</b>.</p></div></div>
+      <div class="nb-body">
+        <label class="eps-l">x = <output id="numEpsV"></output><input type="range" id="numEpsX" min="1" max="20" step="0.1" value="5"></label>
+        <div class="eps-scale" id="numEpsScale"></div>
+        <div class="eps-cards" id="numEpsCards"></div>
+      </div>
+      <p class="nb-take"><b>Özetle:</b> float64'ün ε'u ≈ 2·10⁻¹⁶, float32'ninki ≈ 1.2·10⁻⁷, float16'nınki ≈ 10⁻³. Ucuz bir mikrodenetleyici (float32) bilgisayardan yaklaşık <b>bir milyar kat</b> daha kaba hesap yapar.</p>
+    </section>
+
+    <section class="nb panel" id="nb-cancel">
+      <div class="nb-head"><span class="nb-n">4</span><div><h2>Yıkıcı sadeleşme: iki yakın sayının farkı</h2>
+        <p>Gömülü PINV, 2×2'lik bir matrisin tersini lise formülüyle alır ve bunun için <b>det = a·c − b²</b> hesaplar. Kol düzleştikçe a·c ile b² <b>birbirine çok yaklaşır</b>. İkisi de 7 basamakla tutuluyorsa ve ilk 6 basamağı aynıysa, farkta yalnızca 1 doğru basamak kalır; gerisi yuvarlama çöpüdür. Kolu kaydırıcıyla düzleştir ve basamakların nasıl "yok olduğunu" izle.</p></div></div>
+      <div class="nb-body cancel-wrap">
+        <div class="cancel-left">
+          <canvas id="numCancelArm" class="num-cv cancel-cv"></canvas>
+          <label class="zoom-l">Kolun bükülmesi δ <input type="range" id="numCancelD" min="1" max="7" step="0.05" value="2"><output id="numCancelDv"></output></label>
+          <div class="cancel-opts">
+            <div class="seg" id="numCancelFmt"><button data-f="f32" class="active">float32</button><button data-f="f16">float16</button><button data-f="f64">float64</button></div>
+            <div class="seg" id="numCancelLam"><button data-l="0" class="active">PINV (λ = 0)</button><button data-l="0.1">DLS (+λ², λ = 0.1)</button></div>
+          </div>
+        </div>
+        <div class="cancel-right" id="numCancelOut"></div>
+      </div>
+      <p class="nb-take"><b>Özetle:</b> Tekillik yakınında det = σ₁²σ₂² çok küçüktür ama iki <b>büyük</b> sayının farkı olarak hesaplanır. float32'de fark tam <b>0</b>'a yuvarlanabilir → 0'a bölme → <b>NaN</b> → motora anlamsız komut. DLS'de det ≥ λ²σ₁² olduğu için bu asla olmaz.</p>
+    </section>
+
+    <section class="nb panel" id="nb-amp">
+      <div class="nb-head"><span class="nb-n">5</span><div><h2>Hoparlör benzetmesi: koşul sayısı κ</h2>
+        <p>İşlemcinin yuvarlama hatası bir <b>fısıltıdır</b> (u). Yöntem bu fısıltıyı bir hoparlörden geçirir; hoparlörün ses düzeyi <b>koşul sayısı κ</b>'dır. Sonuçtaki hata ≈ <b>κ × u</b>. Kol düzleştikçe κ büyür. Üç yöntemin hoparlörü farklıdır: PINV-SVD <b>κ</b>, gömülü PINV <b>κ²</b> (iki hoparlör art arda), DLS ise <b>ses sınırlayıcılı</b>.</p></div></div>
+      <div class="nb-body">
+        <div class="amp-ctl">
+          <label class="zoom-l">Kolun bükülmesi δ <input type="range" id="numAmpD" min="1" max="6" step="0.05" value="2"><output id="numAmpDv"></output></label>
+          <div class="seg" id="numAmpFmt"><button data-f="f32" class="active">float32 (STM32F4)</button><button data-f="f16">float16</button><button data-f="f64">float64 (STM32H7)</button></div>
+        </div>
+        <div class="amps" id="numAmps"></div>
+      </div>
+      <p class="nb-take"><b>Özetle:</b> Hata ≈ büyütme × fısıltı. Ucuz işlemci fısıltıyı büyütür (u), tekillik hoparlörü açar (κ). DLS'nin ses sınırlayıcısı (λ) ikisinin çarpımını sınırlar: bu yüzden ucuz donanımda doğru seçim DLS'dir.</p>
+    </section>
+
+    <section class="nb panel" id="nb-enc">
+      <div class="nb-head"><span class="nb-n">6</span><div><h2>Sensör: robot açısını nereden biliyor?</h2>
+        <p>Her eklemde bir <b>encoder</b> var: kenarına çentik açılmış bir disk. Robot yalnızca <b>kaç çentik geçtiğini</b> sayabilir; iki çentik arasını bilemez. İbreyi sürükle: gerçek açı ile robotun gördüğü açı arasındaki fark ölçüm hatasıdır. Bu hata, float32'nin yuvarlamasından <b>binlerce kat</b> büyüktür — ama tekillik yakınında aynı hoparlörden geçer.</p></div></div>
+      <div class="nb-body enc-wrap">
+        <canvas id="numEnc" class="num-cv enc-cv"></canvas>
+        <div class="enc-side">
+          <div class="seg" id="numEncBits"><button data-b="6">6 bit (gösterim)</button><button data-b="8">8 bit</button><button data-b="10" class="active">10 bit</button><button data-b="12">12 bit</button></div>
+          <div id="numEncOut"></div>
+        </div>
+      </div>
+      <p class="nb-take"><b>Özetle:</b> Gerçek robotta en büyük hata çoğu zaman sensörden gelir. İşlemciyi float64'e yükseltmek bu hatayı hiç küçültmez; daha ince bir encoder ve büyütmeyi sınırlayan bir yöntem (DLS) küçültür.</p>
+    </section>
+
+    <section class="nb nb-final panel">
+      <h2>Bütün zincir tek bakışta</h2>
+      <div class="final-chain">
+        <div><b>Donanım</b><span>Ucuz kart float32, pahalı kart float64 kullanır</span></div><i>→</i>
+        <div><b>ε (fısıltı)</b><span>Her işlemde en fazla u = ε/2 göreli hata</span></div><i>→</i>
+        <div><b>κ (hoparlör)</b><span>Tekillik yakınında büyür; gömülü PINV'de κ²</span></div><i>→</i>
+        <div><b>Sonuç</b><span>hata ≈ κ·u · DLS bunu 1/(2λ) ile sınırlar</span></div>
+      </div>
+      <div class="final-cta"><button class="btn primary" data-goto="shop">Rover Atölyesi'nde kendin dene →</button><button class="btn ghost" data-goto="lab-hw">Laboratuvarda donanım seç →</button></div>
+    </section>
+  </article>
 </main>
 
 <!-- =====================================================================
@@ -548,6 +767,19 @@
         </ul>
       </div>
     </section>
+
+    <section class="g-card">
+      <div class="g-num">10</div>
+      <div>
+        <h2>Gerçek donanımda: makine epsilonu, gömülü formül ve sensör</h2>
+        <p>Projenin bütün hesapları bilgisayarda <b>float64</b> (≈ 16 basamak) ile yapıldı. Robotu yöneten mikrodenetleyicilerin çoğu ise <b>float32</b> (≈ 7 basamak) kullanır: Arduino, ESP32, STM32F4. Her işlemde yapılabilecek en büyük göreli hata <b>u = ε/2</b>'dir; float32'de ≈ 6·10⁻⁸, float64'te ≈ 10⁻¹⁶.</p>
+        <div class="eq">göreli hata ≈ κ<sub>etkin</sub> · u &nbsp;&nbsp;·&nbsp;&nbsp; PINV (SVD): κ &nbsp;·&nbsp; PINV (gömülü, Jᵀ(JJᵀ)⁻¹): κ² &nbsp;·&nbsp; DLS: (σ₁² + λ²)/(σ₂² + λ²) ≤ (σ₁² + λ²)/λ²</div>
+        <p>Mikrodenetleyicide 2×2 matris tersi kapalı formülle alınır ve <b>det = ac − b² = σ₁²σ₂²</b> hesaplanır. Kol düzleşince a·c ile b² neredeyse eşit olur; float32'de fark tam 0'a yuvarlanabilir: 0'a bölme → <b>NaN</b> → motora anlamsız komut. DLS'de det ≥ λ²σ₁² olduğu için bu olmaz, üstelik işlem sayısı aynıdır (bir adımda 95 işlem).</p>
+        <p>Gerçek robotta asıl büyük hata çoğu zaman <b>sensörden</b> gelir: 12 bitlik bir encoder açıyı ≈ 0.088° çözünürlükle ölçer; bu, float32 yuvarlamasından binlerce kat büyüktür. Tekillik yakınında PINV bu hatayı da 1/σ ile büyütür; DLS en fazla 1/(2λ) ile.</p>
+        <p class="note">Bu sonuçlar Colab defterinin <b>Aşama 5F</b> bölümüyle aynı yöntemle üretilir: her işlem hedef formata yuvarlanır (IEEE 754 taklidi). Fiziksel donanımda ölçülmemiştir; süreler kaba bir çevrim modelinden tahmindir.</p>
+        <div class="btn-row"><button class="btn" data-goto="num">Sayılar ve Donanım: oynayarak öğren →</button><button class="btn" data-goto="shop">Rover Atölyesi: kendi rover'ını kur →</button><button class="btn" data-goto="lab-n">Laboratuvarda NaN avı →</button></div>
+      </div>
+    </section>
   </article>
 </main>
 
@@ -555,6 +787,7 @@
 
 <script src="js/ik.js"></script>
 <script src="js/format.js"></script>
+<script src="js/hw.js"></script>
 <script src="js/chart.js"></script>
 <script src="js/armview.js"></script>
 <script src="js/lab.js"></script>
@@ -562,6 +795,8 @@
 <script src="js/guide.js"></script>
 <script src="js/tour.js"></script>
 <script src="js/race.js"></script>
+<script src="js/shop.js"></script>
+<script src="js/numbers.js"></script>
 <script src="js/app.js"></script>
 </body>
 </html>

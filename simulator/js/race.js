@@ -17,7 +17,7 @@
   const R_MAX = L[0] + L[1] + L[2];
   const BASE_H = 0.98, BASE_DX = 0.35, WORLD_W = 44;
   const STOW = [120, -150, 120].map(IK.rad);
-  const M = { T_ITER: 0.06, OMEGA: 2.5, E_JOINT: 1.0, SHOCK: 10, SHOCK_T: 1.5, GRAB_T: 0.5, MISS_COST: 20,
+  const M = { T_ITER: 0.06, OMEGA: 2.5, E_JOINT: 1.0, SHOCK: 10, SHOCK_T: 1.5, GRAB_T: 0.5, MISS_COST: 20, REBOOT_T: 2.0,
     drive: { eco: { v: 1.4, e: 0.5 }, turbo: { v: 2.8, e: 1.0 } } };
   const LAMS = [0.01, 0.05, 0.1, 0.5, 1.0];
   const STEPS = [0.1, 0.2, 0.4, 0.8, Infinity];
@@ -27,11 +27,13 @@
   const methodLabel = (c) => ({ pinv: 'Pseudoinverse', sv: 'Uyarlanır', lm: 'LM' }[c.method] || `DLS λ=${c.lam}`);
 
   const PRESETS = {
-    agresif: { method: 'pinv', lam: 0.1, step: Infinity, park: 'edge', stow: false, drive: 'turbo' },
-    dengeli: { method: 'dls', lam: 0.1, step: 0.4, park: 'near', stow: false, drive: 'eco' },
-    temkinli: { method: 'dls', lam: 0.5, step: 0.2, park: 'near', stow: true, drive: 'eco' },
+    agresif: { method: 'pinv', lam: 0.1, step: Infinity, park: 'edge', stow: false, drive: 'turbo', board: 'f64' },
+    dengeli: { method: 'dls', lam: 0.1, step: 0.4, park: 'near', stow: false, drive: 'eco', board: 'f64' },
+    temkinli: { method: 'dls', lam: 0.5, step: 0.2, park: 'near', stow: true, drive: 'eco', board: 'f64' },
+    ucuz: { method: 'pinv', lam: 0.1, step: Infinity, park: 'edge', stow: false, drive: 'turbo', board: 'f32' },
   };
-  const PRESET_NAMES = { agresif: 'Hızlı ve agresif', dengeli: 'Dengeli', temkinli: 'Temkinli' };
+  const PRESET_NAMES = { agresif: 'Hızlı ve agresif', dengeli: 'Dengeli', temkinli: 'Temkinli', ucuz: 'Ucuz kart + PINV' };
+  const boardLabel = (c) => (c.board === 'f32' ? 'STM32F4 · float32' : 'STM32H7 · float64');
 
   const S = {
     seed: 1, rocks: [],
@@ -79,7 +81,7 @@
     let x = 2.5, theta = STOW.slice(), t = 0, E = 0;
     const ev = [];   // zaman çizelgesi olayları
     const perRock = [];
-    const tot = { drive: 0, driveE: 0, arm: 0, armE: 0, stow: 0, stowE: 0, shock: 0, shocks: 0, iters: 0, motion: 0, dist: 0, missed: 0, collected: 0 };
+    const tot = { drive: 0, driveE: 0, arm: 0, armE: 0, stow: 0, stowE: 0, shock: 0, shocks: 0, crash: 0, crashes: 0, iters: 0, motion: 0, dist: 0, missed: 0, collected: 0 };
     const push = (e) => { e.t0 = t; e.E0 = E; ev.push(e); t += e.dur; E += e.dE; e.t1 = t; e.E1 = E; };
 
     const rocks = S.rocks.slice().sort((a, b) => a.x - b.x);
@@ -112,7 +114,10 @@
       // Uzanma: gerçek IK çözümü
       const target = [rock.x - (x + BASE_DX), rock.y - BASE_H];
       // sv / lm: λ her iterasyonda yöntemin kendisi tarafından seçilir (ε = 0.1, λ_max = 0.5, b = 10⁻³)
-      const r = IK.solve(cfg.method, theta, target, L, { maxStep: cfg.step, damping: cfg.method === 'dls' ? cfg.lam : undefined });
+      // Kontrol kartı: float64 (STM32H7) → projedeki çözücü; float32 (STM32F4) → her işlem float32, PINV gömülü kapalı form
+      const ro = { maxStep: cfg.step, damping: cfg.method === 'dls' ? cfg.lam : undefined };
+      const r = cfg.board === 'f32' ? HW.solve(cfg.method, theta, target, L, { ...ro, fmt: 'f32', impl: 'closed' }) : IK.solve(cfg.method, theta, target, L, ro);
+      const nan = r.terminationReason === 'nan_command';
       const iterT = r.appliedStepHistory.map((a) => M.T_ITER + a / M.OMEGA);
       const motion = r.appliedStepHistory.reduce((s, a) => s + a, 0);
       const maxRaw = r.rawStepHistory.length ? Math.max(...r.rawStepHistory) : 0;
@@ -122,12 +127,13 @@
       push({ type: 'reach', dur: armT, dE: armE, x, hist: r.thetaHistory, cum, raw: r.rawStepHistory, rock, success: r.success });
       tot.arm += armT; tot.armE += armE; tot.iters += r.iterations; tot.motion += motion;
       if (shock) { push({ type: 'shock', dur: M.SHOCK_T, dE: 0, x, theta: r.theta, rock }); tot.shock += M.SHOCK_T; tot.shocks++; }
+      if (nan) { push({ type: 'crash', dur: M.REBOOT_T, dE: 0, x, theta: r.theta, rock }); tot.crash += M.REBOOT_T; tot.crashes++; }
       theta = r.theta.map(wrap);
       if (r.success) {
         push({ type: 'grab', dur: M.GRAB_T, dE: 0, x, theta, rock });
         tot.collected++;
       } else { tot.missed++; push({ type: 'fail', dur: 0.6, dE: 0, x, theta, rock }); }
-      perRock.push({ rock, success: r.success, iters: r.iterations, motion, maxRaw, shock, time: armT + (shock ? M.SHOCK_T : 0), energy: armE, driveDist: dist });
+      perRock.push({ rock, success: r.success, iters: r.iterations, motion, maxRaw, shock, nan, time: armT + (shock ? M.SHOCK_T : 0) + (nan ? M.REBOOT_T : 0), energy: armE, driveDist: dist });
       // İsteğe bağlı: her toplamadan sonra kolu katla
       if (cfg.stow) {
         const delta = STOW.map((v, i) => wrap(v - theta[i]));
@@ -196,14 +202,15 @@
     const c = S.cfg[id];
     const el = $('cfg' + id);
     el.innerHTML = `
-      <div class="rc-head"><span class="rc-dot"></span><div><div class="rc-name">Rover ${id}</div><div class="rc-sub">${methodLabel(c)} · max_step ${fmtStep(c.step)}</div></div></div>
+      <div class="rc-head"><span class="rc-dot"></span><div><div class="rc-name">Rover ${id}</div><div class="rc-sub">${methodLabel(c)} · max_step ${fmtStep(c.step)} · ${boardLabel(c)}</div></div></div>
       <div class="rc-presets">${Object.keys(PRESETS).map((k) => `<button data-preset="${k}">${PRESET_NAMES[k]}</button>`).join('')}</div>
       <div class="rc-row"><label>Çözücü <span class="tip" data-tip="Kolun ters kinematiğini hangi yöntemin çözeceği. Pseudoinverse hızlı ama tekillikte sert; DLS sabit λ ile sönümlü. Uyarlanır: λ yalnızca σ_min < 0.1 iken devreye girer. LM: λ² = ½‖e‖² + 0.001, hata küçüldükçe hızlanır.">?</span></label>${seg('method', [['pinv', 'Pseudoinverse'], ['dls', 'DLS'], ['sv', 'Uyarlanır'], ['lm', 'LM']], c.method)}</div>
       <div class="rc-row ${c.method === 'dls' ? '' : 'off'}"><label>Sönümleme λ</label>${seg('lam', LAMS.map((l) => [l, l]), c.lam)}</div>
       <div class="rc-row"><label>max_step <span class="tip" data-tip="Bir iterasyonda eklemlerin toplam en fazla ne kadar döneceği. Büyük: az iterasyon, hızlı; ama kol gereksiz çok dönebilir ve enerji harcar.">?</span></label>${seg('step', STEPS.map((s) => [Number.isFinite(s) ? s : 'inf', fmtStep(s)]), Number.isFinite(c.step) ? c.step : 'inf')}</div>
       <div class="rc-row"><label>Park stratejisi <span class="tip" data-tip="Sınırda dur: taşa erişebildiği ilk noktada durur; az sürer ama kol neredeyse düz (tekil) çalışır. Rahat yaklaş: daha çok sürer ama kol bükük ve sağlıklı kalır.">?</span></label>${seg('park', [['near', 'Rahat yaklaş'], ['edge', 'Sınırda dur']], c.park)}</div>
       <div class="rc-row"><label>Kol katlama <span class="tip" data-tip="Her toplamadan sonra kolu güvenli katlı poza getirir. Ekstra hareket maliyeti var, ama bir sonraki uzanma tekil pozdan başlamaz.">?</span></label>${seg('stow', [['false', 'Katlama'], ['true', 'Her seferinde katla']], String(c.stow))}</div>
-      <div class="rc-row"><label>Sürüş <span class="tip" data-tip="Turbo: 2 kat hızlı ama birim mesafe başına 2 kat enerji.">?</span></label>${seg('drive', [['eco', 'Eko'], ['turbo', 'Turbo']], c.drive)}</div>`;
+      <div class="rc-row"><label>Sürüş <span class="tip" data-tip="Turbo: 2 kat hızlı ama birim mesafe başına 2 kat enerji.">?</span></label>${seg('drive', [['eco', 'Eko'], ['turbo', 'Turbo']], c.drive)}</div>
+      <div class="rc-row"><label>Kontrol kartı <span class="tip" data-tip="Hesapları yapan işlemci. STM32H7: float64, projedeki hesabın aynısı. STM32F4: float32 (~7 basamak); PINV en ucuz yoldan, 2×2 kapalı formülle hesaplanır ve kol düzken det = ac − b² sıfıra yuvarlanıp NaN üretebilir: kontrolcü 2 s yeniden başlar ve o örnek kaçar.">?</span></label>${seg('board', [['f64', 'STM32H7 · float64'], ['f32', 'STM32F4 · float32']], c.board || 'f64')}</div>`;
   }
   function onCfgClick(id, ev) {
     const p = ev.target.closest('[data-preset]');
@@ -217,6 +224,7 @@
     else if (k === 'park') c.park = v;
     else if (k === 'stow') c.stow = v === 'true';
     else if (k === 'drive') c.drive = v;
+    else if (k === 'board') c.board = v;
     renderCfg(id);
   }
   function renderMapInfo() {
@@ -321,11 +329,16 @@
     if (st.event.type === 'shock') {
       c.fillStyle = `rgba(255,77,109,${0.25 * (1 - st.u)})`; c.fillRect(0, 0, W, H);
     }
+    if (st.event.type === 'crash') {
+      c.fillStyle = `rgba(192,132,252,${0.3 * (1 - st.u)})`; c.fillRect(0, 0, W, H);
+      const [tx, ty] = pts[3]; c.fillStyle = '#c084fc'; c.font = '800 16px -apple-system, system-ui'; c.textAlign = 'center'; c.textBaseline = 'bottom';
+      c.fillText('💥 NaN', tx, ty - 10);
+    }
     // HUD
     const P2 = S.plans[id];
     const cost = st.t + st.E + st.missed.size * M.MISS_COST;
     const total = S.rocks.filter((r) => !r.trap).length;
-    const action = { drive: 'Sürüyor', reach: `Uzanıyor · k = ${st.k ?? 0}${st.raw > M.SHOCK ? ' · ham komut ' + F.short(st.raw) : ''}`, shock: '⚡ Motor şoku, kalibrasyon', grab: 'Örnek alındı', fail: '✗ Ulaşamadı', stow: 'Kolu katlıyor', skip: 'Erişilemez, atlanıyor', done: '🏁 Bitti' }[st.event.type];
+    const action = { drive: 'Sürüyor', reach: `Uzanıyor · k = ${st.k ?? 0}${st.raw > M.SHOCK ? ' · ham komut ' + F.short(st.raw) : ''}`, shock: '⚡ Motor şoku, kalibrasyon', crash: '💥 NaN! Kontrolcü yeniden başlıyor', grab: 'Örnek alındı', fail: '✗ Ulaşamadı', stow: 'Kolu katlıyor', skip: 'Erişilemez, atlanıyor', done: '🏁 Bitti' }[st.event.type];
     c.fillStyle = 'rgba(8,8,10,.62)'; roundRect(c, 12, 12, 300, 62, 12); c.fill();
     c.textAlign = 'left'; c.textBaseline = 'top';
     c.fillStyle = COLORS[id]; c.font = '650 13px -apple-system, system-ui';
@@ -381,7 +394,7 @@
       </div>
       <div class="rr-cfgs">
         ${['A', 'B'].map((id) => { const c = S.cfg[id]; return `<div class="rr-cfg ${id.toLowerCase()} ${win === id ? 'winner' : ''}"><b>Rover ${id}</b>
-          <span>${methodLabel(c)}</span><span>max_step ${fmtStep(c.step)}</span><span>${c.park === 'edge' ? 'Sınırda dur' : 'Rahat yaklaş'}</span><span>${c.stow ? 'Katlar' : 'Katlamaz'}</span><span>${c.drive === 'turbo' ? 'Turbo' : 'Eko'}</span></div>`; }).join('')}
+          <span>${methodLabel(c)}</span><span>max_step ${fmtStep(c.step)}</span><span>${boardLabel(c)}</span><span>${c.park === 'edge' ? 'Sınırda dur' : 'Rahat yaklaş'}</span><span>${c.stow ? 'Katlar' : 'Katlamaz'}</span><span>${c.drive === 'turbo' ? 'Turbo' : 'Eko'}</span></div>`; }).join('')}
       </div>
       <div class="rr-grid">
         ${metric('Toplam maliyet', A.cost, B.cost, f1)}
@@ -391,7 +404,7 @@
         ${metric('IK iterasyonu', A.tot.iters, B.tot.iters, f0)}
         ${metric('Eklem hareketi (rad)', A.tot.motion, B.tot.motion, f1)}
         ${metric('Sürüş mesafesi (m)', A.tot.dist, B.tot.dist, f1)}
-        ${metric('Motor şoku', A.tot.shocks, B.tot.shocks, f0)}
+        ${A.tot.crashes + B.tot.crashes ? metric('Şok + NaN çökmesi', A.tot.shocks + A.tot.crashes, B.tot.shocks + B.tot.crashes, f0) : metric('Motor şoku', A.tot.shocks, B.tot.shocks, f0)}
       </div>
       <div class="rr-two">
         <div class="rr-panel"><h3>Maliyet zaman içinde</h3><canvas id="raceCostChart"></canvas><p class="muted">Eğim ne kadar dikse rover o anda o kadar pahalı çalışıyor. Ani sıçramalar büyük eklem hareketi ya da motor şoku demek.</p></div>
@@ -420,7 +433,7 @@
 
   function breakdown(A, B) {
     const rows = [
-      ['Sürüş süresi', 'drive', 's'], ['Kol süresi (IK)', 'arm', 's'], ['Katlama süresi', 'stow', 's'], ['Şok kalibrasyonu', 'shock', 's'],
+      ['Sürüş süresi', 'drive', 's'], ['Kol süresi (IK)', 'arm', 's'], ['Katlama süresi', 'stow', 's'], ['Şok kalibrasyonu', 'shock', 's'], ['NaN yeniden başlatma', 'crash', 's'],
       ['Sürüş enerjisi', 'driveE', ''], ['Eklem enerjisi', 'armE', ''], ['Katlama enerjisi', 'stowE', ''],
     ];
     const missRow = ['Kaçırılan örnek cezası', A.tot.missed * M.MISS_COST, B.tot.missed * M.MISS_COST];
@@ -438,6 +451,7 @@
     const rows = S.rocks.slice().sort((a, b) => a.x - b.x).map((r, idx) => {
       const a = A.perRock.find((p) => p.rock.i === r.i), b = B.perRock.find((p) => p.rock.i === r.i);
       const cell = (p) => (!p ? '—' : p.skipped ? '<span class="muted">atlandı (erişilemez)</span>'
+        : p.nan ? `<span class="neg">💥 NaN</span> · ${p.iters} it · ${p.time.toFixed(1)} s`
         : `${p.success ? '✓' : '✗'} ${p.iters} it · ${p.motion.toFixed(1)} rad · ${p.time.toFixed(1)} s${p.shock ? ' · <span class="neg">⚡ şok</span>' : ''}`);
       const kind = r.trap ? 'Zirve (erişilemez)' : r.h === 0 ? 'Zemin' : r.h > 2.4 ? 'Yüksek sütun' : 'Orta sütun';
       return `<tr><td>${idx + 1}</td><td>${kind}<span class="muted"> · yükseklik ${(r.y - BASE_H).toFixed(2)}</span></td><td class="num">${cell(a)}</td><td class="num">${cell(b)}</td></tr>`;
@@ -453,6 +467,7 @@
       ['kol hareketi (IK süresi + eklem enerjisi)', Lp.tot.arm + Lp.tot.armE - Wp.tot.arm - Wp.tot.armE],
       ['kol katlama', Lp.tot.stow + Lp.tot.stowE - Wp.tot.stow - Wp.tot.stowE],
       ['motor şoku', Lp.tot.shock - Wp.tot.shock],
+      ['NaN çökmesi (yeniden başlatma)', Lp.tot.crash - Wp.tot.crash],
       ['kaçırılan örnekler', (Lp.tot.missed - Wp.tot.missed) * M.MISS_COST],
     ].sort((a, b) => b[1] - a[1]);
     const out = [];
@@ -460,6 +475,7 @@
     if (items[1][1] > 1) out.push(`İkinci büyük fark: <b>${items[1][0]}</b> (${items[1][1].toFixed(1)}).`);
     const cl = S.cfg[Lid], cw = S.cfg[win];
     if (Lp.tot.shocks > Wp.tot.shocks) out.push(`Rover ${Lid} ${Lp.tot.shocks} kez motor şoku yaşadı. ${cl.method === 'pinv' ? 'Pseudoinverse, kol düzken 1/σ kazancıyla dev ham komutlar üretir' : cl.method === 'sv' ? 'Uyarlanır yöntemde σ_min ≥ 0.1 iken λ = 0 olduğu için tekilliğe yaklaşırken adımlar yine büyüdü' : cl.method === 'lm' ? 'LM, hata küçükken λ² ≈ b = 0.001 olduğundan neredeyse sönümsüz kaldı' : `λ = ${cl.lam} tekil pozlarda yeterli sönümleme sağlamadı`}${cl.park === 'edge' ? '. "Sınırda dur" stratejisi kolu sık sık düz (tekil) pozlarda çalıştırdı' : ''}.`);
+    if (Lp.tot.crashes > Wp.tot.crashes) out.push(`Rover ${Lid} ${Lp.tot.crashes} kez <b>NaN</b> üretti. STM32F4 float32 ile hesap yapıyor ve PINV'i Jᵀ(JJᵀ)⁻¹ kapalı formülüyle çözüyor; kol neredeyse düzken det = ac − b² float32'de 0'a yuvarlandı. Her çöküş 2 s yeniden başlatma ve kaçan bir örnek demek. Aynı kartta DLS bu hatayı yapmaz.`);
     if (Lp.tot.motion > 1.5 * Wp.tot.motion) out.push(`Rover ${Lid}'${Lid === 'A' ? 'nın' : 'nin'} eklemleri toplam ${Lp.tot.motion.toFixed(1)} rad döndü, kazananınki ${Wp.tot.motion.toFixed(1)} rad. ${!Number.isFinite(cl.step) ? 'Sınırsız max_step, ham adımların olduğu gibi uygulanmasına ve kolun hedefi aşıp geri dönmesine yol açtı.' : 'Büyük açı değişimleri hız kazandırsa da enerji ve hareket süresi olarak geri ödendi.'}`);
     if (Lp.tot.iters > 1.5 * Wp.tot.iters) out.push(`Rover ${Lid} ${Lp.tot.iters} IK iterasyonu yaptı (kazanan ${Wp.tot.iters}). ${cl.method === 'dls' && cl.lam >= 0.5 ? `Büyük λ (${cl.lam}) sağlıklı pozlarda bile adımları kısalttı: her adımda hatanın yalnızca σ²/(σ²+λ²) kadarı düzeltilir.` : cl.step <= 0.2 ? `Küçük max_step (${cl.step}) her iterasyonda az ilerlemeye zorladı.` : ''}`);
     if (Math.abs(Lp.tot.dist - Wp.tot.dist) > 3) out.push(`Sürüş mesafesi: Rover A ${A.tot.dist.toFixed(1)} m, Rover B ${B.tot.dist.toFixed(1)} m. ${cw.park !== cl.park ? '"Rahat yaklaş" daha çok sürer ama kolu sağlıklı tutar; "Sınırda dur" az sürer ama kolu tekilliğe iter.' : ''}`);

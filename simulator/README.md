@@ -1,18 +1,20 @@
 # Robot IK Lab — Tekillik Yakınında Nümerik Kararlılık
 
-Tekillik yakınında ters kinematik çözücüleri için etkileşimli simülasyon, Mars görevi ve rover yarışı.
+Tekillik yakınında ters kinematik çözücüleri için etkileşimli simülasyon, Mars görevi, rover yarışı, rover atölyesi ve gömülü donanım (float32/float16) anlatımı.
 Kurulum ve internet bağlantısı gerektirmez.
 
 ## Nasıl açılır?
 
 `index.html` dosyasına çift tıklayın. Chrome, Edge, Safari ve Firefox'ta çalışır.
 
-## Üç bölüm
+## Bölümler
 
 | Sekme | Ne işe yarar? |
 |---|---|
 | **Laboratuvar** | Pseudoinverse ve sağ kolda seçilen yöntem (DLS, Uyarlanır ya da LM) aynı problemde yan yana çalışır. Her iterasyon oynatılabilir, geri sarılabilir. Hedefi sürükleyerek değiştirebilirsiniz. **Matematik Mikroskobu**, seçili iterasyondaki e, J, σ, kazançlar, ham/uygulanan adım hesaplarını gerçek sayılarla gösterir. |
 | **Mars Görevi** | Aynı kol ve aynı çözücülerle örnek toplama oyunu. Her denemeden sonra 40 yöntem/parametre birleşimi gerçekten çözülür, seçimin sıralanır. "Laboratuvarda incele" düğmesi denemeyi birebir laboratuvara taşır. |
+| **Rover Atölyesi** | Kendi rover'ını kur: işlemci kartı (Arduino Uno, ESP32, STM32F4, Cortex-M55, STM32H7, Teensy 4.1, RAD750), eklem encoder'ı, kol ve IK yazılımı. Parçalar sürüklenip montaj alanına bırakılır. Rover üç testten geçer: **tekillik tüneli**, **60 görev** (projedeki problemler) ve **gerçek zaman**. Sonunda karne, "ustanın yorumu", görev rozetleri ve garaj vardır. |
+| **Sayılar ve Donanım** | Sıfırdan anlatım: tıklanabilir float32/float16 bitleri, sayı cetveli, 1 + x = 1 deneyi (makine epsilonu), yıkıcı sadeleşme (det = ac − b²), hoparlör benzetmesiyle koşul sayısı ve encoder diski. |
 | **Nasıl Çalışır?** | Kinematik, Jacobian, SVD, pseudoinverse, DLS, max_step ve maliyet konularının sade anlatımı. |
 
 Klavye kısayolları:
@@ -114,3 +116,34 @@ Kol–zemin çarpışması modellenmez (proje kapsamı dışında).
   - kalem kalem maliyet dökümü,
   - "Neden kazandı?" açıklaması,
   - örnek örnek karşılaştırma tablosu.
+
+## Gömülü donanım hassasiyeti (Aşama 5F)
+
+`js/hw.js`, Colab defterindeki **Aşama 5F**'nin JavaScript karşılığıdır.
+
+**Yöntem.** IEEE 754'e göre +, −, ×, ÷ ve √ sonucu, hedef formatta en yakın sayıya yuvarlanır. Her işlemden sonra sonucu yuvarlamak, o işlemcinin vereceği sonucu taklit eder:
+- float32 için `Math.fround` kullanılır.
+- float16 için kendi `f16` fonksiyonumuz kullanılır.
+
+Fiziksel donanımda ölçüm yapılmamıştır.
+
+**Karşılaştırılan yöntemler:**
+- **PINV (gömülü):** Jᵀ(JJᵀ)⁻¹e, 2×2 kapalı formülle.
+- **PINV (SVD):** tekil değer ayrışımıyla.
+- **DLS:** aynı kapalı formül, λ² eklenmiş hâliyle.
+
+Açı ölçümünde encoder çözünürlüğü de modellenir. Kontrolcü yalnızca en yakın çentiği görür. Bu yüzden "sensöre göre vardı, gerçekte değil" durumu ayrıca raporlanır.
+
+**Kullanıldığı sekmeler:**
+- **Laboratuvar:** "Donanım · işlemci ve sensör" paneli ve **N · NaN avı** senaryosu. Varsayılan ayarda (Bilgisayar · float64 · SVD · ideal sensör) eski `IK.solve` yolu kullanılır; Python karşılaştırması aynı kalır.
+- **Mars Görevi:** Rover ucuz **STM32F4 (float32)** kartla başlar. NaN üretilirse kontrolcü çöker (−40 puan). 80 puana STM32H7 (float64) kartına yükseltilebilir.
+- **Rover Yarışı:** Her rover için kontrol kartı seçilir. NaN üretilirse kontrolcü 2 s yeniden başlar ve o örnek kaçar.
+- **Rover Atölyesi** ve **Sayılar ve Donanım** sekmeleri.
+
+**Süre modeli eğitseldir.** Belgelenmiş tek sayı şudur: Cortex-M4F'de float32 bölme ve karekök yaklaşık 14 çevrim sürer. Kartlardaki fiyatlar temsilidir.
+
+**Doğrulama:**
+
+```bash
+node tests/hw.test.js     # 64 test: float16 = numpy (533 sayı), float64'te HW = IK, 5F.1/5F.3 örüntüleri, işlem sayısı (95)
+```

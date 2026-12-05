@@ -6,10 +6,11 @@
 
 [![Live simulator](https://img.shields.io/badge/▶_Live_simulator-open-2A9D8F?style=for-the-badge)](https://bursal0.github.io/robot-ik-singularity-lab/)
 ![Status](https://img.shields.io/badge/status-active_research-E8A33D?style=for-the-badge)
-![Tests](https://img.shields.io/badge/cross--validation-1026%2F1026_passing-2ea44f?style=for-the-badge)
+![Tests](https://img.shields.io/badge/tests-1026%2F1026_+_64%2F64_passing-2ea44f?style=for-the-badge)
 
 ![JAX](https://img.shields.io/badge/JAX-vmap_+_jit-A8B9CC?logo=google&logoColor=white)
-![GPU](https://img.shields.io/badge/GPU-Tesla_T4-76B900?logo=nvidia&logoColor=white)
+![GPU](https://img.shields.io/badge/GPU-NVIDIA_L4-76B900?logo=nvidia&logoColor=white)
+![Embedded](https://img.shields.io/badge/embedded-float32_%2F_float16-C8553D)
 ![NumPy](https://img.shields.io/badge/NumPy-reference-013243?logo=numpy&logoColor=white)
 ![JavaScript](https://img.shields.io/badge/JavaScript-zero_dependency-F7DF1E?logo=javascript&logoColor=black)
 
@@ -34,8 +35,9 @@ regime:
 | 🧮 **Theory** | Local quadratic convergence of the pseudoinverse, filter-factor form of DLS, a hard step bound ‖Δθ‖ ≤ ‖e‖/(2λ), and the closed-form contraction rate ρ = λ²/(σ²ₘᵢₙ + λ²) |
 | 🔬 **Experiments** | Seeded random benchmarks, λ sweeps, paired bootstrap confidence intervals, empirical order-of-convergence estimation |
 | 🧠 **Adaptive damping** | Two adaptive solvers — singular-value-gated damping and Levenberg–Marquardt — that switch damping on only when the geometry demands it |
-| ⚡ **GPU scale** | A batched JAX solver (`vmap` + `jit`) that solves **320,000 IK problems** to draw full workspace "method maps" — **508× faster** than a NumPy loop |
-| 🎮 **Interactive lab** | A zero-dependency browser simulator with a "math microscope", a Mars sampling mission and a two-rover race — bit-for-bit validated against the Python reference |
+| ⚡ **GPU scale** | A batched JAX solver (`vmap` + `jit`) that solves **320,000 IK problems** to draw full workspace "method maps" — **1,183× faster** than a NumPy loop (10⁴ problems, measured) |
+| 🔌 **Embedded precision** | Every operation rounded to float32 / float16 (IEEE 754 emulation): what happens on an STM32F4-class microcontroller — closed-form pseudoinverse produces **NaN** near singularities, DLS stays below 2·10⁻⁵ error at the same cost |
+| 🎮 **Interactive lab** | A zero-dependency browser simulator with a "math microscope", a Mars sampling mission, a two-rover race, a **rover workshop** (pick a board, encoders and solver, then run a test track) and a from-scratch **floating-point explainer** — validated against the Python reference |
 | 🛰️ **Next** | Deployment on **real rover manipulators** (see [Roadmap](#-roadmap)) |
 
 ---
@@ -159,9 +161,40 @@ pose**, not of the target — a fact that is invisible in single-run experiments
 
 <p align="center"><img src="figures/08_runtime_numpy_cpu_gpu.png" width="66%"></p>
 
-- At **10⁵ problems** the GPU (Tesla T4) solves the batch in **0.166 s** vs **84 s** for a NumPy loop — **508×**.
-- Below N ≈ 400 the GPU loses to the CPU: each call carries ~6 ms fixed overhead.
-- JAX-CPU speed-up shrinks from 55× to 25× with N because a batched loop waits for its slowest member (85 iterations vs a mean of ≈ 15) — a classic lock-step SIMD effect, and a target for future work.
+| N | NumPy loop | JAX CPU | JAX GPU (L4) | GPU vs CPU | GPU vs NumPy |
+|---|---|---|---|---|---|
+| 10² | 0.0959 s | 0.0016 s | 0.0026 s | 0.6× | 37× |
+| 10³ | 0.904 s | 0.0183 s | 0.0029 s | 6.3× | 311× |
+| 10⁴ | 8.71 s | 0.188 s | 0.0074 s | **25×** | **1,183×** |
+| 10⁵ | 87.1 s* | 1.48 s | 0.0838 s | 18× | 1,039×* |
+
+<sub>* NumPy at 10⁵ extrapolated linearly from 10⁴. Colab, NVIDIA L4, JAX 0.11.1, compile time excluded, best of 3.</sub>
+
+- At **10⁴ problems** the GPU solves the batch in **7.4 ms** vs **8.7 s** for a NumPy loop — **1,183×** (measured).
+- Below N ≈ 150 the GPU loses to the CPU: each call carries ~2.6 ms fixed overhead.
+- A batched loop waits for its slowest member (85 iterations vs a mean of ≈ 15) — a classic lock-step SIMD effect, and a target for future work.
+
+### Embedded hardware: what changes on a float32 microcontroller?
+
+Most robot controllers (Arduino, ESP32, STM32F4) compute in **float32** (unit roundoff u ≈ 6·10⁻⁸), not float64.
+Without physical boards, every arithmetic operation is rounded to the target format — IEEE 754 requires
++, −, ×, ÷, √ to be correctly rounded, so this is a faithful emulation (validated: our float16 rounding
+matches NumPy on 533/533 values). Microcontrollers rarely ship an SVD, so the pseudoinverse is written the
+cheap way, J⁺ = Jᵀ(JJᵀ)⁻¹ with a closed-form 2×2 inverse.
+
+<p align="center"><img src="figures/11_embedded_float32_single_step.png" width="95%"></p>
+
+- Error scales like **κ_eff · u** (dashed lines). The closed-form pseudoinverse pays **κ²**: in float32 it is
+  14 % wrong at a 0.06° bend, then det = ac − b² rounds to exactly 0 and the motors get **NaN**.
+- **DLS** keeps κ_eff ≤ (σ₁² + λ²)/λ²: below **2·10⁻⁵** error at every bend, with the same 95 flops per iteration.
+- The rounding budget gives a design rule: in float32, **λ ≥ 0.007** keeps every step within 1 % (we use 0.1); float16 needs λ ≥ 0.64.
+- Full solves: on the 60-problem benchmark float32 matches float64 (Newton self-corrects, the step clip hides bad steps),
+  but starting within 10⁻⁴ rad of straight the closed-form pseudoinverse hits **NaN on 17 / 60** problems; DLS on **0 / 60**.
+
+<p align="center"><img src="figures/12_encoder_vs_float32_rounding.png" width="80%"></p>
+
+- The bigger error on a real robot is the **sensor**: a 12-bit encoder's quantisation is ~10⁴× float32 rounding, and it is
+  amplified by the same 1/σ near a singularity. DLS bounds both by 1/(2λ).
 
 ## 5. Interactive simulator
 
@@ -176,14 +209,25 @@ pose**, not of the target — a fact that is invisible in single-run experiments
   meteorite samples at tol = 10⁻⁶, a **locked joint** (its Jacobian column is zeroed and the arm
   degrades to 2R) and a **digital twin** that previews the trajectory, energy and shock risk before
   you commit.
-- **🏁 Rover Race** — two autonomous rovers, each with its own solver, λ, step limit, parking strategy
-  and drive mode, race over the same map. Cost = time + energy + missed samples; an optimiser searches
-  **320 strategies**, and the result screen explains *why* the winner won.
+- **🏁 Rover Race** — two autonomous rovers, each with its own solver, λ, step limit, parking strategy,
+  drive mode and control board (float64 STM32H7 vs float32 STM32F4), race over the same map. Cost = time +
+  energy + missed samples; an optimiser searches **320 strategies**, and the result screen explains *why* the winner won.
+- **🛠️ Rover Workshop** — drag a board (Arduino Uno → RAD750), joint encoders (10–19 bit), an arm and a solver onto
+  the rover, then run a three-station test track: singularity tunnel, the 60-problem benchmark and a 1 ms real-time
+  budget. You get a report card, a mentor's explanation (it even tells whether the error came from the number format
+  or the sensor), challenge badges and a garage to compare builds.
+- **🔢 Numbers & Hardware** — a from-scratch explainer: clickable float32/float16 bits, a zoomable number line,
+  the 1 + x = 1 experiment (machine epsilon), catastrophic cancellation in det = ac − b², a "loudspeaker" view of
+  the condition number and a draggable encoder disc.
+- **Hardware mode in the lab** — pick a board, number format, pseudoinverse implementation and encoder; the
+  *NaN hunt* scenario reproduces the float32 crash in one click.
 
 **Numerical fidelity:** the JavaScript core (`simulator/js/ik.js`) is a line-by-line port of the Python
 reference. `tests/ik.test.js` replays Python-generated references — 3 base scenarios, 28 λ values,
 60 random problems × 6 methods × 2 step limits, SVD unit tests and 252 adaptive-damping runs —
-with **1026 / 1026 passing**. The one deliberately chaotic case (unreachable target, undamped) is
+with **1026 / 1026 passing**. The hardware core (`simulator/js/hw.js`) has its own suite, `tests/hw.test.js`
+(**64 / 64**): float16 rounding equals NumPy, float64 hardware mode equals the reference solver, and the
+float32 single-step and full-solve patterns match the notebook's section 5F. The one deliberately chaotic case (unreachable target, undamped) is
 documented: a 10⁻¹² SVD rounding difference grows exponentially after iteration 13, so only the first
 10 iterations and the final outcome are asserted.
 
@@ -202,6 +246,7 @@ figures/        figures used in this README
 ```bash
 # Simulator & cross-validation
 node simulator/tests/ik.test.js
+node simulator/tests/hw.test.js
 
 # Research code (CPU works; a CUDA GPU or Colab GPU runtime unlocks the big runs)
 pip install numpy jax matplotlib
@@ -218,8 +263,10 @@ hardware in mind — the rover race, locked-joint mode and motor-shock model are
 
 - [ ] **Real rover manipulators** — deploy the adaptive solvers on a physical arm mounted on an
       autonomous rover; compare simulated vs measured joint travel, energy and settling time
-- [ ] **Embedded port** — fixed-iteration C implementation for microcontrollers / Raspberry Pi with
-      a hard real-time budget per control tick
+- [x] **Embedded precision study** — float32 / float16 emulation, closed-form vs SVD pseudoinverse, encoder
+      quantisation and a flop budget per iteration (notebook 5F, simulator hardware mode)
+- [ ] **Embedded port** — fixed-iteration C implementation on a real microcontroller (e.g. STM32F4), timed with
+      the cycle counter, to confirm the emulated float32 results on silicon
 - [ ] **Physical cost model** — replace the educational energy/shock abstractions with torque,
       current and thermal limits from real servos
 - [ ] **Higher DOF & 3D** — 6-DOF spatial arms, redundancy resolution and null-space objectives

@@ -15,7 +15,8 @@
   const STOW = [120, -150, 120].map(IK.rad);
   const LAMS = [0.01, 0.05, 0.1, 0.5, 1.0];
   const STEPS = [0.1, 0.2, 0.4, 0.8, Infinity];
-  const COST = { iter: 1, motion: 4, shock: 30, fail: 25, optimal: 40, good: 10 };
+  const COST = { iter: 1, motion: 4, shock: 30, fail: 25, optimal: 40, good: 10, nan: 40 };
+  const BOARD_COST = 80;   // STM32F4 (float32) → STM32H7 (float64) yükseltmesi
   const BATT = { motion: 0.6, iter: 0.04, drive: 0.8 };
   const TYPES = {
     basalt: { name: 'Bazalt', value: 100, r: 0.17 },
@@ -49,10 +50,17 @@
     method: 'dls', lam: 0.5, step: 0.2, hints: true,
     state: 'idle', anim: null, particles: [], shake: 0, keys: {},
     scenery: null, over: false, attempts: 0, optimalCount: 0,
+    board: 'f4',
     mode: 'normal', nextMode: 'normal', jammed: false, jamDone: false, pendingJam: false, extender: false, preview: null, lastR: null,
   };
   const lens = () => (G.extender ? L_EXT : L_BASE);
   const lockOpt = () => (G.jammed ? [2] : undefined);
+  /** Rover'ın kontrol kartı. STM32H7 (float64): projedeki çözücüler birebir (IK.solve).
+   *  STM32F4 (float32): her işlem float32'ye yuvarlanır, PINV gömülü kapalı formla (Jᵀ(JJᵀ)⁻¹) hesaplanır. */
+  function solveG(method, start, target, opts) {
+    if (G.board === 'h7') return IK.solve(method, start, target, lens(), opts);
+    return HW.solve(method, start, target, lens(), { ...opts, fmt: 'f32', impl: 'closed' });
+  }
   /** Kilit durumunu hesaba katan Jacobian (kilitli eklemin sütunu sıfır). */
   function jac(th) { const J = IK.jacobian(th, lens()); if (G.jammed) { J[0][2] = 0; J[1][2] = 0; } return J; }
   /** Erişim bilgisi. Eklem 3 kilitliyse son iki parça rijit tek bir parça (Lₑ) gibi davranır. */
@@ -96,7 +104,7 @@
     G.scenery = { far, near, pebbles };
     Object.assign(G, { rover: { x: 2.5, vx: 0, wheel: 0 }, cam: 2.5, theta: STOW.slice(), battery: G.mode === 'hard' ? 75 : 100, score: 0, combo: 1,
       selected: -1, hover: -1, state: 'idle', anim: null, particles: [], shake: 0, over: false, attempts: 0, optimalCount: 0,
-      jammed: false, jamDone: false, pendingJam: false, extender: false, preview: null, lastR: null });
+      jammed: false, jamDone: false, pendingJam: false, extender: false, preview: null, lastR: null, board: 'f4' });
     $('gResult').hidden = true;
     $('gExplainModal').hidden = true;
     updateHud(); updateConsole(); renderRecords();
@@ -115,8 +123,9 @@
     const cIter = r.iterations * COST.iter;
     const cMotion = st.totalJointMotion * COST.motion;
     const cShock = shock && !broken ? COST.shock : 0;
-    const cFail = success ? 0 : COST.fail;
-    return { success, broken, shock, iters: r.iterations, motion: st.totalJointMotion, maxRaw: st.maxRawStep,
+    const nan = r.terminationReason === 'nan_command';
+    const cFail = success ? 0 : nan ? COST.nan : COST.fail;
+    return { success, broken, shock, nan, iters: r.iterations, motion: st.totalJointMotion, maxRaw: st.maxRawStep,
       clipped: st.clippedSteps, finalErr: r.finalError, base, cIter, cMotion, cShock, cFail,
       total: base - cIter - cMotion - cShock - cFail };
   }
@@ -126,7 +135,7 @@
     for (const step of STEPS) {
       const configs = SOLVERS();
       for (const c of configs) {
-        const r = IK.solve(c.method, start, target, lens(), { maxStep: step, damping: c.lam ?? undefined, tol: TYPES[sample.type].tol, locked: lockOpt() });
+        const r = solveG(c.method, start, target, { maxStep: step, damping: c.lam ?? undefined, tol: TYPES[sample.type].tol, locked: lockOpt() });
         out.push({ ...c, step, ev: evaluate(r, sample) });
       }
     }
@@ -146,7 +155,7 @@
     const start = G.theta.slice();
     const target = targetRel(s);
     const cfg = { method: G.method, lam: G.method === 'dls' ? G.lam : null, step: G.step };
-    let r = IK.solve(cfg.method, start, target, lens(), { maxStep: cfg.step, damping: cfg.lam ?? undefined, tol: TYPES[s.type].tol, locked: lockOpt() });
+    let r = solveG(cfg.method, start, target, { maxStep: cfg.step, damping: cfg.lam ?? undefined, tol: TYPES[s.type].tol, locked: lockOpt() });
 
     // Batarya bu deneme sırasında biterse hareket o iterasyonda kesilir
     let batt = G.battery, cut = -1;
@@ -170,7 +179,7 @@
     const S0 = IK.svd(jac(start));
     const sigma0 = S0.s2;
     const reach = reachOf(target);
-    const ctx = { jammed: G.jammed, extender: G.extender, lens: lens().slice(), tol: TYPES[s.type].tol || 1e-4, S0 };
+    const ctx = { jammed: G.jammed, extender: G.extender, lens: lens().slice(), tol: TYPES[s.type].tol || 1e-4, S0, board: G.board };
     G.attempts++;
 
     G.anim = {
@@ -199,6 +208,7 @@
     const gained = Math.round(ev.total * mult + bonus);
     G.score += gained;
 
+    if (ev.nan) { G.shake = 0.5; G.battery = Math.max(0, G.battery - 2); toast('💥 NaN komutu! Kontrolcü yeniden başlatıldı (−2% batarya)', 2600); }
     if (ev.success && !ev.broken) s.status = 'collected';
     if (ev.broken) s.status = 'broken';
     if (s.status !== 'present') G.selected = -1;
@@ -217,7 +227,8 @@
   function showResult(R) {
     const ev = R.ev, s = R.sample, T = TYPES[s.type];
     let title;
-    if (ev.broken) title = `💥 ${T.name} kırıldı`;
+    if (ev.nan) title = '💥 NaN! Kontrolcü çöktü';
+    else if (ev.broken) title = `💥 ${T.name} kırıldı`;
     else if (ev.success) title = `✓ ${T.name} toplandı`;
     else if (R.batteryOut) title = '🔋 Batarya hareket sırasında bitti';
     else title = '✗ Hedefe ulaşılamadı';
@@ -234,11 +245,11 @@
     const rows = [...top];
     if (mine && !top.includes(mine)) rows.push(mine);
     const altRows = rows.map((a) => `<tr class="${a === mine ? 'me' : ''}"><td>${a === mine ? '▸ ' : ''}${cfgLabel(a)}</td><td>${fmtStep(a.step)}</td>
-      <td>${a.ev.broken ? '💥' : a.ev.success ? '✓' : '✗'}${a.ev.shock && !a.ev.broken ? '⚡' : ''}</td><td>${a.ev.iters}</td><td>${a.ev.motion.toFixed(1)}</td><td>${Math.round(a.ev.total)}</td></tr>`).join('');
+      <td>${a.ev.nan ? '💥NaN' : a.ev.broken ? '💥' : a.ev.success ? '✓' : '✗'}${a.ev.shock && !a.ev.broken ? '⚡' : ''}</td><td>${a.ev.iters}</td><td>${a.ev.motion.toFixed(1)}</td><td>${Math.round(a.ev.total)}</td></tr>`).join('');
 
     $('gResult').innerHTML = `
       <h3>${title}</h3>
-      <div class="sub">${cfgLabel(R.cfg)} · max_step ${fmtStep(R.cfg.step)} · başlangıç σ<sub>min</sub> = ${F.sci(R.sigma0, 2)} · hedef r = ${R.reach.r.toFixed(2)}</div>
+      <div class="sub">${R.ctx.board === 'h7' ? 'STM32H7 · float64' : 'STM32F4 · float32'} · ${cfgLabel(R.cfg)} · max_step ${fmtStep(R.cfg.step)} · başlangıç σ<sub>min</sub> = ${F.sci(R.sigma0, 2)} · hedef r = ${R.reach.r.toFixed(2)}</div>
       <div class="rc-grid">
         <div><span class="k">iterasyon</span><span class="v">${ev.iters}</span></div>
         <div><span class="k">eklem hareketi</span><span class="v">${ev.motion.toFixed(2)} rad</span></div>
@@ -252,7 +263,7 @@
         <tr><td>Zaman (${ev.iters} iterasyon × ${COST.iter})</td><td>${neg(ev.cIter)}</td></tr>
         <tr><td>Enerji (${ev.motion.toFixed(2)} rad × ${COST.motion})</td><td>${neg(ev.cMotion)}</td></tr>
         ${ev.cShock ? `<tr><td>Motor şoku (ham komut &gt; ${SHOCK} rad)</td><td>${neg(ev.cShock)}</td></tr>` : ''}
-        ${ev.cFail ? `<tr><td>Başarısız deneme</td><td>${neg(ev.cFail)}</td></tr>` : ''}
+        ${ev.cFail ? `<tr><td>${ev.nan ? 'Kontrolcü çöktü (NaN komutu)' : 'Başarısız deneme'}</td><td>${neg(ev.cFail)}</td></tr>` : ''}
         ${R.mult !== 1 ? '<tr><td>Uzman modu (ipuçları kapalı)</td><td class="pos">×1.2</td></tr>' : ''}
         ${R.bonus ? `<tr><td>Akıllı seçim bonusu</td><td class="pos">+${R.bonus}</td></tr>` : ''}
         <tr class="total"><td>Bu deneme</td><td class="${R.gained >= 0 ? 'pos' : 'neg'}">${R.gained >= 0 ? '+' : '−'}${Math.abs(R.gained)}</td></tr>
@@ -267,6 +278,7 @@
     $('gExplain').onclick = () => openExplain(deepExplain(R));
     if ($('gToLab')) $('gToLab').onclick = () => {
       Lab.loadProblem({ theta0: R.start, target: R.target, damping: R.cfg.lam || 0.1, maxStep: R.cfg.step, method: R.cfg.method, tol: R.ctx.tol,
+        hw: R.ctx.board === 'h7' ? { board: 'h7', fmt: 'f64', impl: 'svd', enc: 'ideal' } : { board: 'f4', fmt: 'f32', impl: 'closed', enc: 'ideal' },
         note: `Mars görevinden: ${T.name}, ${cfgLabel(R.cfg)}, max_step ${fmtStep(R.cfg.step)}. Hedef ve başlangıç pozu oyundakiyle aynı.` });
       App.switchTab('lab');
     };
@@ -279,6 +291,7 @@
       out.push(ev.motion > 5 ? `Kol ${ev.iters} iterasyon boyunca boşuna ${ev.motion.toFixed(1)} rad döndü.`: 'Kol en azından sakin kaldı ve az enerji harcadı (büyük λ ve küçük max_step).');
       return out.join(' ');
     }
+    if (ev.nan) out.push(`<b>💥 NaN.</b> STM32F4 float32 hesap yapıyor ve PINV'i en ucuz yoldan, Jᵀ(JJᵀ)⁻¹ kapalı formülüyle çözüyor. Kol neredeyse düzken det = ac − b² float32'de tam 0'a yuvarlandı; 0'a bölme NaN üretti ve motorlara "sayı değil" komutu gitti. Aynı kartta DLS bunu yaşamaz (det ≥ λ²σ₁²). Ya DLS seç ya da kartı STM32H7'ye yükselt.`);
     if (R.sigma0 < 0.05) out.push(`Başlangıçta kol <b>neredeyse düzdü</b> (σ<sub>min</sub> = ${F.sci(R.sigma0, 2)}).`);
     else out.push(`Başlangıçta kol bükük ve sağlıklıydı (σ<sub>min</sub> = ${F.sci(R.sigma0, 2)}).`);
     if (ev.shock) out.push(`${cfgLabel(R.cfg)} ham komutu <b>${F.sci(ev.maxRaw, 3)} rad</b>'a çıkardı: zayıf yöndeki küçük hata 1/σ ile büyütüldü. Sonuç motor şoku${ev.broken ? ' ve <b>kırılan kristal</b>' : ''}.`);
@@ -318,7 +331,7 @@
     const H = [];
 
     H.push(`<h2>🧠 Mantıksal açıklama</h2>
-      <p class="lead">Bu açıklama tahmin değil. Aynı başlangıç pozu ve aynı hedef için <b>${R.alts.length} yöntem/parametre birleşimi gerçekten çözüldü</b> ve aynı kurallarla puanlandı. Aşağıda kazananın neden kazandığını adım adım görüyorsun.</p>`);
+      <p class="lead">Bu açıklama tahmin değil. Aynı başlangıç pozu ve aynı hedef için <b>${R.alts.length} yöntem/parametre birleşimi gerçekten çözüldü</b> (kontrol kartı: ${R.ctx.board === 'h7' ? 'STM32H7, float64' : 'STM32F4, float32 — her işlem float32\'ye yuvarlandı'}) ve aynı kurallarla puanlandı. Aşağıda kazananın neden kazandığını adım adım görüyorsun.</p>`);
 
     // 1. Teşhis
     let key;
@@ -514,7 +527,7 @@
     if (G.selected < 0) { toast('Önce bir örnek seç'); return; }
     const s = G.samples[G.selected];
     const cfg = { method: G.method, lam: G.method === 'dls' ? G.lam : null, step: G.step };
-    const r = IK.solve(cfg.method, G.theta.slice(), targetRel(s), lens(), { maxStep: cfg.step, damping: cfg.lam ?? undefined, tol: TYPES[s.type].tol, locked: lockOpt() });
+    const r = solveG(cfg.method, G.theta.slice(), targetRel(s), { maxStep: cfg.step, damping: cfg.lam ?? undefined, tol: TYPES[s.type].tol, locked: lockOpt() });
     G.battery = Math.max(0, G.battery - TWIN_BATT);
     G.preview = { key: previewKey(), r, ev: evaluate(r, s), cfg, born: performance.now() };
     toast('🧪 Dijital ikiz: kesikli hayaletler kolun izleyeceği yolu gösteriyor', 2400);
@@ -522,6 +535,13 @@
   }
   const previewValid = () => G.preview && G.preview.key === previewKey();
 
+  function buyBoard() {
+    if (G.board === 'h7' || G.over || G.state !== 'idle') return;
+    if (G.score < BOARD_COST) { toast(`STM32H7 kartı için ${BOARD_COST} puan gerekli`); return; }
+    G.score -= BOARD_COST; G.board = 'h7'; G.preview = null;
+    toast('🧠 Kontrol kartı yükseltildi: STM32H7 · float64 FPU', 2400);
+    updateHud(); updateConsole();
+  }
   function buyExtender() {
     if (G.extender || G.over || G.state !== 'idle') return;
     if (G.score < EXT_COST) { toast(`Uzatma modülü için ${EXT_COST} puan gerekli`); return; }
@@ -565,7 +585,8 @@
     $('gSeed').textContent = '#' + G.seed;
     $('gStatus').innerHTML = [G.mode === 'hard' ? '<span class="status-tag hard">ZOR MOD</span>' : '',
       G.jammed ? '<span class="status-tag jam">⚠ 3. eklem kilitli</span>' : '',
-      G.extender ? '<span class="status-tag ext">🦾 uzatma modülü</span>' : ''].join('');
+      G.extender ? '<span class="status-tag ext">🦾 uzatma modülü</span>' : '',
+      `<span class="status-tag board ${G.board}" data-tip="${G.board === 'h7' ? 'STM32H7: float64 FPU, projedeki hesapla birebir aynı' : 'STM32F4: float32 FPU. Her işlem ~7 basamakla yuvarlanır; PINV gömülü kapalı formla hesaplanır, kol düzken NaN riski var.'}">🧠 ${G.board === 'h7' ? 'STM32H7 · float64' : 'STM32F4 · float32'}</span>`].join('');
     document.querySelectorAll('#gMode button').forEach((b) => b.classList.toggle('active', b.dataset.mode === G.nextMode));
   }
 
@@ -580,6 +601,9 @@
     $('gExtend').disabled = G.extender || G.over || G.state !== 'idle';
     $('gExtend').classList.toggle('owned', G.extender);
     $('gExtend').innerHTML = G.extender ? '🦾 Uzatma modülü <span class="cost">takılı ✓</span>' : `🦾 Uzatma modülü <span class="cost">${EXT_COST} puan</span>`;
+    $('gBoard').disabled = G.board === 'h7' || G.over || G.state !== 'idle';
+    $('gBoard').classList.toggle('owned', G.board === 'h7');
+    $('gBoard').innerHTML = G.board === 'h7' ? '🧠 STM32H7 · float64 <span class="cost">takılı ✓</span>' : `🧠 STM32F4 → STM32H7 <span class="cost">${BOARD_COST} puan</span>`;
     $('gRepair').hidden = !G.jammed;
     $('gRepair').disabled = G.state !== 'idle' || G.over;
     $('gGo').textContent = G.selected >= 0 ? `Kolu uzat → ${TYPES[G.samples[G.selected].type].name}` : 'Önce bir örnek seç';
@@ -611,6 +635,7 @@
         if (!ri.reachable) lines.push(['⛔', `Hedef erişim dışında (r = ${ri.r.toFixed(2)}, erişim ${ri.rMin.toFixed(2)}–${ri.rMax.toFixed(2)}). Hiçbir yöntem ulaşamaz. Yaklaşmayı dene; olmuyorsa bu taşı bırak.`]);
         else if (ri.ratio > 0.92) lines.push(['📏', 'Hedef sınıra çok yakın: kol neredeyse düzleşerek ulaşacak ve bir sonraki deneme düz koldan başlayacak.']);
         if (S.s2 < 0.05) lines.push(['💡', 'Düz koldan pseudoinverse ve küçük λ dev ham komutlar üretir (motor şoku). DLS λ ≥ 0.5 seç ya da önce kolu katla.']);
+        if (S.s2 < 0.01 && G.board === 'f4') lines.push(['💥', `Kart <b>STM32F4 (float32)</b> ve kol neredeyse düz: gömülü PINV'deki det = ac − b² 0'a yuvarlanıp <b>NaN</b> üretebilir (−${COST.nan} puan). DLS bu kartta güvenli.`]);
         else lines.push(['💡', 'Kol sağlıklıyken pseudoinverse veya küçük λ hızlıdır. Büyük λ (0.5–1) gereksiz yere yavaşlatır.']);
         lines.push(['🧭', 'λ seçemiyor musun? <b>Uyarlanır</b> λ\'yı kolun tekilliğine göre, <b>LM</b> ise hataya göre her iterasyonda kendisi seçer.']);
         if (TYPES[s.type].fragile) lines.push(['💎', `Kırılgan örnek: ham komut ${SHOCK} rad'ı aşarsa kırılır.`]);
@@ -1104,6 +1129,7 @@
     $('gNew').addEventListener('click', () => newMission());
     $('gTwin').addEventListener('click', twin);
     $('gExtend').addEventListener('click', buyExtender);
+    $('gBoard').addEventListener('click', buyBoard);
     $('gRepair').addEventListener('click', repair);
     $('gExplainClose').addEventListener('click', closeExplain);
     $('gExplainClose2').addEventListener('click', closeExplain);

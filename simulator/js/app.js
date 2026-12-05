@@ -9,6 +9,8 @@
     if (name === 'lab') requestAnimationFrame(() => Lab.fullRender());
     if (name === 'game') Game.onShow();
     if (name === 'guide') requestAnimationFrame(() => Guide.onShow());
+    if (name === 'shop' && root.Shop) Shop.onShow();
+    if (name === 'num' && root.Numbers) Numbers.onShow();
     try { history.replaceState(null, '', '#' + name); } catch (_) { /* file:// */ }
   }
 
@@ -33,18 +35,25 @@
   function init() {
     document.querySelectorAll('.tab').forEach((t) => t.addEventListener('click', () => switchTab(t.dataset.tab)));
     initTooltips();
+    document.querySelectorAll('#tab-guide [data-goto]').forEach((b) => b.addEventListener('click', () => {
+      const g = b.dataset.goto;
+      if (g === 'lab-n') { switchTab('lab'); setTimeout(() => { Lab.loadScenario('N'); Lab.openHardware(); }, 60); }
+      else switchTab(g);
+    }));
     Lab.init();
     Game.init();
     Guide.init();
     Tour.init();
     Race.init();
+    if (root.Shop) Shop.init();
+    if (root.Numbers) Numbers.init();
     window.addEventListener('keydown', (ev) => {
       const active = document.querySelector('.tabpane.active').id;
       const handled = active === 'tab-lab' ? Lab.onKey(ev) : active === 'tab-game' ? Game.onKey(ev) : false;
       if (handled) ev.preventDefault();
     });
     const start = (location.hash || '').replace('#', '');
-    if (['lab', 'game', 'race', 'guide'].includes(start)) switchTab(start);
+    if (['lab', 'game', 'race', 'shop', 'num', 'guide'].includes(start)) switchTab(start);
   }
 
   root.App = { switchTab };
